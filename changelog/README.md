@@ -14,6 +14,11 @@
 
 当前记录：
 
+- `2026-12-01-progress-report-consolidation.md`：把根目录四份报告/方案合并为 `docs/15-progress-report.md`，原文归档到 `docs/records/`；同步 `docs/08` 的 4.2.1.11 UIA 取证与测试数，补 README/changelog 索引。
+- `2026-11-30-ai-page-playwright-adapter.md`：AI 页面 Playwright 驱动、Adapter、配置、启动装配与单测；真实单轮通过，真实 20 轮因登录/验证码 BLOCKED，本地夹具 20/20。
+- `2026-11-30-m1-two-hour-stability.md`：M1 两小时持续连接稳定性通过（7,200,000 ms），不包含真实桌面 UI。
+- `2026-11-29-wechat-receive-calibration.md`：微信接收严格解析、稳定指纹、发送会话 HMAC 校验与接收 Spike；真实 20 轮因无 UIA 提供程序 BLOCKED。
+- `2026-11-29-policy-gap-and-docs-alignment.md`：补齐 `DESKTOP_INSPECT_TREE` Agent 策略白名单，统一过期文档表述。
 - `2026-11-27-merge-wechat-branch.md`：以 `main` 为基合并 `feature/pywinauto1`，吸收微信收发 Spike 工具、发送焦点修复与 20/20 发送读回证据；解决 `docs/08` 冲突，修正 README 两处过期表述；全门复跑通过。
 - `2026-11-27-fix-mypy-spike-stubs.md`：修复观察层新增 `window_wrapper` 后测试桩未跟进导致的 `mypy src tests` 红灯（16 项），恢复 `npm run check`；两个桩基类补断言版本，Node/Python 全门通过。
 - `2026-11-02-decision-trace-persistence-and-replay.md`：决策轨迹落库（`(task_id, round)` 唯一、级联清理、脱敏可验证）与按轮回放（校验链不跳过、缺轮即停），详情端点响应扩展；跨平台模拟验证，真实环境轨迹未采集。

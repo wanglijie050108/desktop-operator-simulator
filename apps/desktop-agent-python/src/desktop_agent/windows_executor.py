@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
@@ -128,6 +129,8 @@ class WindowsBackend(Protocol):
 
     def send_chat_text(self, target: WindowTarget, text: str) -> None: ...
 
+    def read_conversation_title(self, target: WindowTarget) -> str: ...
+
     def capture_window(self, target: WindowTarget, destination: Path) -> None: ...
 
     def window_wrapper(self, target: WindowTarget) -> object: ...
@@ -151,6 +154,7 @@ class WindowsDesktopActionExecutor(DesktopActionExecutor):
         wechat_process_name: str = "Weixin.exe",
         coordinate_mouse_profile: DisplayProfile | None = None,
         excluded_observation_processes: frozenset[str] | None = None,
+        conversation_identifier: Callable[[str], str] | None = None,
     ) -> None:
         if not allowed_processes:
             raise ValueError("At least one allowed process must be configured")
@@ -175,6 +179,9 @@ class WindowsDesktopActionExecutor(DesktopActionExecutor):
         self._wechat_process_name = normalize_process_name(wechat_process_name)
         # Coordinate clicks stay disabled unless a calibrated display profile is configured.
         self._coordinate_mouse_profile = coordinate_mouse_profile
+        # Maps a conversation title to the same HMAC id the ingress path reported. Without
+        # it, WECHAT_SEND_TEXT cannot prove it is replying to the originating conversation.
+        self._conversation_identifier = conversation_identifier
         # Applications whose accessibility provider stalls traversal are filtered by process
         # name before any UIA call is made against their windows.
         self._excluded_observation_processes = normalize_excluded_processes(
@@ -250,6 +257,14 @@ class WindowsDesktopActionExecutor(DesktopActionExecutor):
             self._backend.activate(target)
             if not self._backend.is_foreground(target):
                 raise DesktopActionFailure("TARGET_WINDOW_MISMATCH")
+            identifier = self._conversation_identifier
+            if identifier is None:
+                # A reply that cannot be tied to the originating conversation must not be
+                # sent: the open window may be a different chat.
+                raise DesktopActionFailure("CONVERSATION_VERIFICATION_UNAVAILABLE")
+            title = self._backend.read_conversation_title(target)
+            if identifier(title) != command.arguments.conversation_id:
+                raise DesktopActionFailure("CONVERSATION_MISMATCH")
             _raise_if_cancelled(cancellation)
             self._backend.send_chat_text(target, command.arguments.text)
             with self._state_lock:
@@ -473,6 +488,7 @@ def create_windows_executor(
     artifact_directory: Path,
     wechat_process_name: str = "Weixin.exe",
     coordinate_mouse_profile: DisplayProfile | None = None,
+    conversation_identifier: Callable[[str], str] | None = None,
 ) -> WindowsDesktopActionExecutor:
     from .windows_backend import PywinautoWindowsBackend
 
@@ -482,6 +498,7 @@ def create_windows_executor(
         artifact_directory=artifact_directory,
         wechat_process_name=wechat_process_name,
         coordinate_mouse_profile=coordinate_mouse_profile,
+        conversation_identifier=conversation_identifier,
     )
 
 

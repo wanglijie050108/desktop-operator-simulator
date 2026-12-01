@@ -6,12 +6,14 @@ import asyncio
 import json
 import signal
 from datetime import UTC, datetime
+from functools import partial
 
 from .client import AgentClient, AgentEventPump
 from .config import AgentOptions
 from .execution import CommandDispatcher, PlaceholderDesktopActionExecutor
 from .policy import AgentCommandPolicy
 from .redaction import redact_text
+from .wechat_ingress import IdentityHasher
 from .windows_executor import create_windows_executor
 
 
@@ -31,7 +33,7 @@ def write_log(level: str, message: str) -> None:
 
 def _create_wechat_pump(options: AgentOptions, read_event: asyncio.Event) -> AgentEventPump:
     # Imported lazily because the Windows backend import resolves pywinauto on Windows only.
-    from .wechat_ingress import IdentityHasher, WeChatMessageEncoder, WeChatMessagePump
+    from .wechat_ingress import WeChatMessageEncoder, WeChatMessagePump
     from .wechat_source import WeChatUiAMessageSource
     from .windows_backend import PywinautoWindowsBackend
 
@@ -49,12 +51,17 @@ def _create_wechat_pump(options: AgentOptions, read_event: asyncio.Event) -> Age
 
 async def run() -> None:
     options = AgentOptions.from_environment()
+    identity_hasher = IdentityHasher(options.identity_key) if options.identity_key else None
+    conversation_identifier = (
+        partial(identity_hasher.identifier, "conversation") if identity_hasher is not None else None
+    )
     executor = (
         create_windows_executor(
             allowed_processes=options.allowed_processes,
             artifact_directory=options.artifact_directory,
             wechat_process_name=options.wechat_process_name,
             coordinate_mouse_profile=options.coordinate_mouse_profile,
+            conversation_identifier=conversation_identifier,
         )
         if options.windows_automation_enabled
         else PlaceholderDesktopActionExecutor()

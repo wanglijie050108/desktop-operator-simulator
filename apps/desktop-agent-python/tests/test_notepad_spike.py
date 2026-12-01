@@ -97,6 +97,9 @@ class FakeSpikeBackend(NotepadSpikeBackend):
     def release_inputs(self) -> None:
         self.release_count += 1
 
+    def read_conversation_title(self, target: WindowTarget) -> str:
+        return "Test Conversation"
+
     # The keyboard-only notepad spike must never inject pointer input; these members exist to
     # satisfy the shared Windows backend protocol.
     def window_wrapper(self, target: WindowTarget) -> object:

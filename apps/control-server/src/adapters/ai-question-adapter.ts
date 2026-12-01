@@ -14,6 +14,8 @@ export interface AiQuestionResult {
 
 export interface AiQuestionAdapter {
   ask(request: AiQuestionRequest): Promise<AiQuestionResult>;
+  /** Optional lifecycle hook for adapters that own a browser process. */
+  close?(): Promise<void>;
 }
 
 export class UnavailableAiQuestionAdapter implements AiQuestionAdapter {

@@ -1,6 +1,6 @@
 # 开发状态
 
-最后更新：2026-11-27
+最后更新：2026-12-01
 
 本文记录仓库当前已实现和未实现的事实状态。实施顺序与验收标准仍以
 [`04-implementation-plan.md`](04-implementation-plan.md) 和
@@ -55,6 +55,36 @@
   本地/模拟入口驱动闭环。
 - M6 实施项与退出标准见 [`04-implementation-plan.md`](04-implementation-plan.md)。
 
+## 微信接收校准与发送会话校验（2026-11-29，代码完成；实机 BLOCKED）
+
+- **接收解析已按已知控件 ID 收紧**：`wechat_source.py` 使用
+  `current_chat_name_label` / `chat_message_list`，只把消息列表子树中的 `ListItem`
+  当消息，去掉了“所有可见 Text 都是消息”的旧启发式；支持可配置的自身消息前缀过滤。
+  真实消息条目结构仍未在可用控件树上校准，因此**不声称接收链路已验证**。
+  **自身/对方消息的结构化识别尚未校准**：生产 ingest 在可用控件树上校准前不得启用，
+  否则 Agent 自己的回复可能被重新当作用户指令读取。
+- **指纹去掉了轮询时刻分钟桶**：`wechat_ingress.py` 的可见消息指纹改为
+  会话 + 发送者 + 规范化文本 + 可见顺序；此前 `observed_at` 是轮询时刻，跨分钟会给
+  同一消息生成新指纹。稳定 `source_message_id` 仍优先。
+- **发送前会话校验**：`windows_backend.read_conversation_title` 读取
+  `current_chat_name_label`；`WECHAT_SEND_TEXT` 用 `AGENT_IDENTITY_KEY` 计算标题
+  HMAC 并与 `conversationId` 比较，不一致返回 `CONVERSATION_MISMATCH`，标题缺失返回
+  `CONVERSATION_TITLE_NOT_FOUND`，缺少 key 返回 `CONVERSATION_VERIFICATION_UNAVAILABLE`。
+  `AGENT_WECHAT_SEND_ENABLED=true` 现在要求 `AGENT_IDENTITY_KEY`。
+- **新增接收 Spike**：`desktop-agent-wechat-receive-spike` /
+  `npm run test:spike:m0:wechat-receive`，20 轮半自动“接收 → 去重 → 回复”，
+  报告只保存会话名/探测文本哈希与长度。仅通过假源与假后端单测，未实机执行。
+- **实机 BLOCKED 证据**：2026-11-29 对微信 4.2.1.9 取证仅 4 个 Qt 空壳节点
+  （`Qt51514QWindowIcon` / `MMUIRenderSubWindowHW`），4.1.12.26 与 4.1.8.28 均仅
+  3 个；2026-11-30 对 **4.1.8.107** 取证仅 **2 个**；2026-12-01 对 **4.2.1.11**
+  取证仅 **3 个**（报告：`data/artifacts/wechat-uia-20261201/reports/wechat-uia-20261201-135643107534.json`），
+  `WM_GETOBJECT(OBJID_CLIENT)=0`，窗口未注册 UIA 提供程序；开启
+  讲述人后仍无变化。当前更像账号级限制，而非版本不足。按 ADR-011 未采用写
+  `Weixin.dll` 内存的热激活方案。20 轮接收实机未执行，不能用模拟结果替代。
+- **验证**：`npm run check:python` PASSED，**319 passed / 2 skipped**，覆盖率
+  **92.48%**，`mypy src tests` 0 错误；真实 Windows 业务窗口/微信接收/20 轮闭环
+  **NOT_EXECUTED**。
+
 ## 当前结论
 
 - 当前阶段：**M5 答辩准备的跨平台可开发部分完成（管理台补全、统计、离线夹具、
@@ -62,7 +92,7 @@
   质量门与 CI；M0 记事本基础操作已取得 20 轮 20/20 实机证据、鼠标动作已取得 20 轮 19/20
   实机证据；微信发送与已发送消息读回已取得 20 轮 20/20 实机证据（微信 4.x），微信接收
   仍未验证；早期"4.1.15.13 只暴露 Qt 无障碍空壳"的结论需按 11-17 的 4.x 证据复核
-  （ADR-011 待修订）；AI 页面与购物站点仍未验证**。
+  （ADR-011 待修订）；AI 页面真实 20 轮与购物站点仍未验证**。
 - 当前可运行能力：Control Server、SQLite、Agent WebSocket 与 Python Desktop Agent
   占位进程可联合运行；Fake AI、商品和聊天适配器可完成消息到回复的模拟闭环；Vue
   管理台提供任务监控、执行节点、统计看板三视图，可取消、可手动恢复中断/失败
@@ -88,12 +118,12 @@
   微信接收基础层已实现 HMAC 隐私标识、稳定指纹、内存去重和 WebSocket 上报循环，
   并提供不保存明文 Name/窗口标题的只读 UIA 控件树取证命令。
 - 微信 UIA 读取来源 `wechat_source.py`（`WeChatUiAMessageSource` + 纯函数
-  `extract_conversation`：可见文本抽取、50 条上限、空标题回退到窗口标题）、剪贴板粘贴发送
+  `extract_conversation`：严格消息列表提取、50 条上限、空标题回退到窗口标题）、剪贴板粘贴发送
   `windows_backend.send_chat_text` 与 `windows_executor` 的 `WECHAT_SEND_TEXT`（含前台复核、
   策略白名单 `wechat_process_name`）现已实现，并通过 mock 控件树/fake 后端单测。发送侧已在
   微信 4.x 实机校准：优先按 `chat_input_field` 定位、验证键盘焦点、验证粘贴结果后才回车；
-  20 轮 20/20 发送 + 读回通过。接收侧的 `extract_conversation` 仍按通用启发式抽取，
-  尚未用真实控件树校准。
+  20 轮 20/20 发送 + 读回通过。接收侧已改为严格读取 `chat_message_list` 子树中的
+  `ListItem`；真实消息条目结构仍未在可用控件树上校准。
 - 控制服务器新增 `AgentGateway.requestDesktopCommand`（发送 + 等待 `desktop.command.result` +
   超时）、桌面 Agent 在线选择 `pickWeChatSendAgent`，以及真实 `DesktopAgentChatReplyAdapter`
   （fail-closed、无 `wechat.send` 代理即不可用），仅当 `enableDesktopChatReply` 显式启用；该
@@ -104,12 +134,13 @@
 - 当前统计与演示能力：成功率/耗时分位/错误分布报表端点与看板（含夹具声明）；
   断网可用的离线测试夹具页（六场景，明确标注“测试夹具”）；安装手册、用户手册、
   设计说明和答辩演示脚本齐备。
-- 当前不可运行能力：真实微信**接收**与双端闭环、真实 AI 页面问答和商品搜索。微信发送
+- 当前不可运行能力：真实微信**接收**与双端闭环、真实 AI 页面 20 轮问答和商品搜索。微信发送
   与已发送消息读回已于 2026-11-17 取得 20/20 实机证据（文件传输助手），但“他人发来消息
   → 读取 → 去重 → 回复”的完整接收链路尚未验证；Windows 基础输入/剪贴板/截图已在记事本
   取得 20/20、鼠标 19/20 实机证据。
 - 当前验收范围：Node/Python 单元与契约测试、临时 SQLite、跨进程注册、心跳、服务
-  重启重连、紧急停止，以及 M2/M3 策略、去重、固定工作流、失败/取消和各 20 次
+  重启重连、紧急停止，以及 M1 两小时持续连接（7,200,000 ms，2026-11-30 PASSED）；
+  M2/M3 策略、去重、固定工作流、失败/取消和各 20 次
   Fake 闭环已通过模拟集成验证；M4 超时、重试、恢复、脱敏和清理路径已通过单元与
   模拟集成验证；M5 统计聚合、管理台新交互和离线夹具已通过单元、端点与 Playwright
   验证。当前统计数字只来自数据库/Fake/夹具，不代表真实站点成功率。
@@ -139,7 +170,7 @@
 - [x] 实现活动执行取消、急停取消、两秒输入释放调用边界及 `BUSY` 活动指令心跳。
 - [x] 实现与 Node/Python 规则一致的邮箱、URL 凭据、密钥赋值和长数字日志脱敏。
 - [x] Python 质量门（Ruff format/lint、mypy strict、pytest）已在 Windows 主机实测通过：
-  2026-11-27 全门复跑为 244 通过 / 2 跳过、覆盖率 92.60%，`mypy src tests` 0 错误
+  2026-11-29 全门复跑为 319 通过 / 2 跳过、覆盖率 92.48%，`mypy src tests` 0 错误
   （此前 2026-10-09 为 192 通过、91.71%）；该门已在 GitHub Actions 的 `windows-latest`
   **Python job** 上通过（CI run `36691157463`，当时为 127 项收集、覆盖率 92.39%）。
 - [x] 修复质量门在 Windows 上的两处平台可移植性缺陷：`windows_backend.py` 的平台条件
@@ -222,7 +253,7 @@
 - [ ] 在 Windows 实机验证真实输入释放在两秒内完成。
 - [ ] Python Agent 完成 Windows 实机验收，确立为唯一 Desktop Agent 实现（C# 链路已随 ADR-009 移除，无需替代）。
 
-### M1：工程骨架（代码完成，验收未完成）
+### M1：工程骨架（两小时稳定性与重连已通过）
 
 - [x] npm workspaces。
 - [x] Node.js 24 LTS 和 npm 11 版本约束。
@@ -250,6 +281,10 @@
 - [x] 81 项自动化测试通过：Control Server 40 项、TypeScript 契约 4 项（C# 37 项已随 ADR-009 移除）。
 - [x] Fake 集成验证：注册、心跳、服务重启重连、紧急停止和 `PAUSED` 状态。
 - [x] GitHub Actions 的 Node 和 Windows 作业在修复干净检出后实际通过（Windows .NET job 已随 ADR-009 移除）。
+- [x] **M1 两小时持续连接稳定性**（2026-11-30）：`npm run test:stability:m1`
+  PASSED；真实 Node/Python 进程完成注册、服务重启重连、急停 `PAUSED` 后持续心跳
+  **7,200,000 ms**。日志：`data/artifacts/m1-stability-20261129.log`。该测试不包含
+  真实桌面 UI；真实 Windows 执行器的两秒急停释放仍属 M4 未验证项。
 
 ### M2：AI 问答闭环（跨平台代码与模拟验证完成，真实集成未验证）
 
@@ -258,6 +293,24 @@
 - [x] SQLite 持久化消息去重，不重复创建或执行任务。
 - [x] 规则意图解析、禁止动作拦截和固定 AI 问答工作流。
 - [x] AI 问答与聊天回复 Adapter 接口、失败关闭默认实现和测试 Fake。
+- [x] AI 页面 Playwright Adapter 代码、配置与启动装配（2026-11-30）：
+  `PlaywrightAiPageDriver` + `PlaywrightAiQuestionAdapter`、`playwright@1.63.0`
+  运行时依赖、`AI_PAGE_*` 配置校验与 `server.ts` 注入；真实 DeepSeek 单轮冒烟
+  通过（回答 “2”，11.7s），带 AI 配置的 Control Server 启动冒烟 `/health` 通过。
+- [ ] **AI 页面 20 轮真实问答（2026-11-30，未通过/BLOCKED）**：第一次 9/20 后
+  第 10 轮 `SITE_LAYOUT_CHANGED`、第 11 轮 `LOGIN_REQUIRED`；重新登录后 0/2 再次
+  被踢回登录页；全新专用账号 + 独立 Profile 第三次 4/5 后第 5 轮 `CAPTCHA_REQUIRED`
+  （诊断 `hasCaptcha=true`）；同一会话复用后第三个新账号第 1 轮即
+  `CAPTCHA_REQUIRED`（0/1）。DeepSeek 在短时自动化后退出登录或触发验证码，未尝试
+  绕过。报告：
+  `data/artifacts/reports/ai-page-spike-20261130-100512.575Z.json`、
+  `...-101538.654Z.json`、`...-102948.567Z.json`、`...-103408.922Z.json`。
+  **不得表述为 20 轮通过；已停止创建/切换账号。**
+- [x] **AI 页面本地夹具 20/20**（2026-11-30，**夹具验证**）：
+  `tests/fixtures/ai-page-fixture.html` + `AI_PAGE_FIXTURE=1`，真实
+  `PlaywrightAiQuestionAdapter` + 合成聊天事件 + Fake 回复 Adapter；单轮约
+  1.84–2.18 s，报告 `data/artifacts/reports/ai-page-spike-20261130-103807.264Z.json`
+  （`mode: "fixture"`）。该结果验证 Adapter/工作流/20 轮循环，**不代表真实站点**。
 - [x] 控制服务器 `AgentGateway.requestDesktopCommand`（发送 + 等待 `desktop.command.result`
   + 超时）与 `pickWeChatSendAgent`；真实 `DesktopAgentChatReplyAdapter`（fail-closed，无
   `wechat.send` 代理即 `AGENT_UNAVAILABLE`、非 `SUCCEEDED` 即 `DESKTOP_ACTION_FAILED`），
@@ -377,19 +430,25 @@
   实例、标题被文档内容改写导致条件失效），第五轮通过；失败报告保留在
   `data/artifacts/m0/reports/` 供追溯。
 
-### M1：剩余验收（未验证）
+### M1：剩余验收（真实执行器急停未验证）
 
-- [ ] 执行 `npm run test:stability:m1`，完成 Agent 两小时持续连接验证。
-- [ ] 在目标 Windows 机器验证 Desktop Agent 运行和服务重启恢复。
-- [ ] 接入真实 Windows 执行器后验证紧急停止在两秒内释放全部输入。
+- [x] 执行 `npm run test:stability:m1`，完成 Agent 两小时持续连接验证：
+  **PASSED**（2026-11-30，7,200,000 ms，`result: "passed"`）。
+- [x] 在 Windows 11 主机验证 Desktop Agent 运行和服务重启恢复：同一次真实
+  Node/Python 进程集成测试通过。
+- [ ] 接入真实 Windows 执行器后验证紧急停止在两秒内释放全部输入（属 M4 真实
+  执行器验收，当前仍未实测）。
 
 ### M2：剩余真实集成与验收（未验证）
 
 - [ ] Windows 微信 UIA 新消息读取 Adapter。
   （代码已实现：`wechat_source.py` 的 `WeChatUiAMessageSource` 与 `extract_conversation`，
   仅经 mock 控件树单测。标题控件已取证为 `current_chat_name_label`，消息区为
-  `chat_message_list`；`extract_conversation` 的扁平启发式尚未按真实控件树校准。）
-- [ ] 目标 AI 页面 Playwright Adapter。
+  `chat_message_list`；`extract_conversation` 已改为严格读取消息列表子树中的
+  `ListItem`，真实消息条目结构仍未按可用控件树校准。）
+- [ ] 目标 AI 页面的真实 20 轮验证。
+  （本地夹具 20/20 已通过；真实 DeepSeek 因登录失效/验证码风控 BLOCKED：9/20、
+  0/2、4/5、0/1 四次尝试。夹具结果不能替代真实站点；不绕过登录/验证码。）
 - [ ] Windows 微信 UIA 文本回复 Adapter。
   （代码已实现：Node `desktop-agent-chat-reply-adapter.ts` 经 `AgentGateway.requestDesktopCommand`
   发送 `WECHAT_SEND_TEXT` 并等待结果，仅经 mock Agent 单测，未接真实桌面 Agent。
@@ -436,6 +495,9 @@
 - [x] 观察层（Agent 执行侧，2026-10-24 模拟验证）：节点预算（默认 1000，列表页建议 400）、
   深度上限、单次 UIA 调用超时（默认 5s）、进程级排除、字符串卫生、只读不注入输入、
   结果经 `observation` 回传；`rebuildTree` 还原扁平载荷。
+- [x] Agent 动作白名单补齐 `DESKTOP_INSPECT_TREE`（2026-11-29）：此前默认策略会在
+  执行器之前把观察命令判为 `POLICY_DENIED`；现 `ALL_DESKTOP_ACTIONS` 与
+  `AGENT_ALLOWED_ACTIONS` 均接受该动作，并补策略单测。真实观察采集仍未验证。
 - [x] LLM 动作提议适配器（OpenAI 兼容，内置 `fetch`，D9 不新增 npm 包），默认失败关闭为
   `DECISION_NOT_CONFIGURED`；附 `FakeLlmDecisionAdapter` 供离线/测试。
 - [x] Control Server 决策循环 `AgentDecisionLoop` 与五重校验链

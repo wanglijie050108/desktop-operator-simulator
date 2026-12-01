@@ -49,6 +49,7 @@ DRAG_STEP_SECONDS = 0.02
 # search box (``mmui::XValidatorTextEdit``) that can hold keyboard focus when the window is
 # re-activated from another process, so "last Edit control" is not safe on this build.
 CHAT_INPUT_AUTOMATION_ID = "chat_input_field"
+CHAT_TITLE_AUTOMATION_ID = "current_chat_name_label"
 CHAT_SEARCH_CLASS_NAME = "mmui::XValidatorTextEdit"
 CHAT_INPUT_FOCUS_TIMEOUT_SECONDS = 1.5
 CHAT_INPUT_FOCUS_POLL_SECONDS = 0.05
@@ -336,6 +337,34 @@ class PywinautoWindowsBackend:
         if not self._wait_for_input_text(input_control, text):
             raise DesktopActionFailure("CHAT_INPUT_VERIFICATION_FAILED")
         self._keyboard.send_keys("{ENTER}", pause=0.02, vk_packet=False)
+
+    def read_conversation_title(self, target: WindowTarget) -> str:
+        """Return the active conversation title, or fail closed when it is not unique.
+
+        The title is the only value the Agent can compare against the HMAC conversation id
+        returned by the Control Server. If this control is missing or ambiguous, sending is
+        refused rather than assuming the currently open conversation is the right one.
+        """
+
+        window = self._window(target)
+        try:
+            controls = window.descendants(auto_id=CHAT_TITLE_AUTOMATION_ID)
+        except Exception as error:
+            raise DesktopActionFailure("CONVERSATION_TITLE_NOT_FOUND") from error
+
+        labels: list[str] = []
+        for control in controls:
+            try:
+                if not control.is_visible():
+                    continue
+                text = str(control.window_text()).strip()
+                if text:
+                    labels.append(text)
+            except Exception:
+                continue
+        if len(labels) != 1:
+            raise DesktopActionFailure("CONVERSATION_TITLE_NOT_FOUND")
+        return labels[0]
 
     def _resolve_chat_input(self, window: Any) -> Any:
         edits = list(window.descendants(control_type="Edit"))

@@ -104,6 +104,31 @@ describe("DesktopAgentChatReplyAdapter", () => {
     await expect(adapter.send(request())).rejects.toMatchObject({ code: "DESKTOP_ACTION_FAILED" });
   });
 
+  it("preserves a conversation-verification failure code", async () => {
+    const adapter = new DesktopAgentChatReplyAdapter(
+      fakeGateway({
+        pickWeChatSendAgent: () => "agent-1",
+        requestDesktopCommand: (_agentId, command) =>
+          Promise.resolve({
+            schemaVersion: "1.0",
+            type: "desktop.command.result",
+            messageId: "77777777-7777-4777-8777-777777777777",
+            timestamp: "2026-09-24T04:01:01Z",
+            payload: {
+              commandId: command.payload.commandId,
+              taskId: command.payload.taskId,
+              outcome: "REJECTED",
+              errorCode: "CONVERSATION_MISMATCH",
+            },
+          }),
+      }),
+    );
+
+    await expect(adapter.send(request())).rejects.toMatchObject({
+      code: "CONVERSATION_MISMATCH",
+    });
+  });
+
   it("rejects when the desktop agent does not respond", async () => {
     const adapter = new DesktopAgentChatReplyAdapter(
       fakeGateway({

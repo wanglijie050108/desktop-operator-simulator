@@ -2,9 +2,18 @@ import { randomUUID } from "node:crypto";
 
 import { SCHEMA_VERSION, type DesktopCommand } from "@hos/contracts";
 
-import { AdapterError } from "./adapter-error.js";
+import { AdapterError, type AdapterErrorCode } from "./adapter-error.js";
 import type { ChatReplyAdapter, ChatReplyRequest } from "./chat-reply-adapter.js";
 import type { AgentGateway } from "../application/agent-gateway.js";
+
+/** Conversation-verification failures are worth preserving instead of collapsing to
+ *  DESKTOP_ACTION_FAILED: they tell the operator the reply was blocked because the open
+ *  conversation did not match the originating conversation. */
+const CONVERSATION_ERROR_CODES: ReadonlySet<AdapterErrorCode> = new Set([
+  "CONVERSATION_MISMATCH",
+  "CONVERSATION_TITLE_NOT_FOUND",
+  "CONVERSATION_VERIFICATION_UNAVAILABLE",
+]);
 
 interface DesktopAgentChatReplyAdapterOptions {
   replyExpiresInMs?: number;
@@ -59,9 +68,19 @@ export class DesktopAgentChatReplyAdapter implements ChatReplyAdapter {
     try {
       const result = await this.gateway.requestDesktopCommand(agentId, command);
       if (result.payload.outcome !== "SUCCEEDED") {
+        const failureCode = result.payload.errorCode;
+        if (
+          failureCode !== undefined &&
+          CONVERSATION_ERROR_CODES.has(failureCode as AdapterErrorCode)
+        ) {
+          throw new AdapterError(
+            failureCode as AdapterErrorCode,
+            `WeChat send command failed: ${failureCode}`,
+          );
+        }
         throw new AdapterError(
           "DESKTOP_ACTION_FAILED",
-          `WeChat send command failed: ${result.payload.errorCode ?? "unknown error"}`,
+          `WeChat send command failed: ${failureCode ?? "unknown error"}`,
         );
       }
     } catch (error) {

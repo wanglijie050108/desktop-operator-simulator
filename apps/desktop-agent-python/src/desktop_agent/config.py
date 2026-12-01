@@ -134,6 +134,10 @@ class AgentOptions:
             raise ValueError(
                 "AGENT_IDENTITY_KEY must contain at least 32 bytes when WeChat ingress is enabled"
             )
+        if self.wechat_send_enabled and len(self.identity_key) < 32:
+            raise ValueError(
+                "AGENT_IDENTITY_KEY must contain at least 32 bytes when WeChat send is enabled"
+            )
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> AgentOptions:

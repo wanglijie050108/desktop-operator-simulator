@@ -89,13 +89,15 @@ class IdentityHasher:
                 message.source_message_id.strip(),
             )
         else:
-            time_bucket = message.observed_at.replace(second=0, microsecond=0)
+            # Do not include a poll-time minute bucket: `observed_at` is the clock at the
+            # moment of polling, so the same visible message would acquire a new fingerprint
+            # every minute and be re-published. Identity is the normalized text plus its
+            # visible order; a stable source id, when the build exposes one, takes precedence.
             material = (
-                "visible-message-v1",
+                "visible-message-v2",
                 _normalize_message_text(message.conversation_label),
                 _normalize_message_text(message.sender_label),
                 _normalize_message_text(message.content),
-                time_bucket.isoformat(),
                 str(message.visible_index),
             )
         digest = hmac.new(

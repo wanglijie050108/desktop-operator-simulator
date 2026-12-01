@@ -35,9 +35,11 @@
     "test:spike:m0:notepad-mouse": "uv run --directory apps/desktop-agent-python desktop-agent-windows-mouse-spike",
     "test:spike:m0:wechat-inspect": "uv run --directory apps/desktop-agent-python desktop-agent-wechat-inspect",
     "test:spike:m0:wechat-send": "uv run --directory apps/desktop-agent-python desktop-agent-wechat-spike",
+    "test:spike:m0:wechat-receive": "uv run --directory apps/desktop-agent-python desktop-agent-wechat-receive-spike",
     "test:ui:m2": "npm run test:ui --workspace @hos/operator-web",
     "test:ui:m3": "npm run test:ui --workspace @hos/operator-web",
     "test:stability:m1": "node tests/integration/m1-agent-reconnect.mjs --agent=python --duration-ms=7200000",
+    "test:spike:m2:ai-page": "npm run build --workspace @hos/contracts && npm run build --workspace @hos/control-server && node tests/integration/ai-page-spike.mjs",
     "typecheck": "npm run build --workspace @hos/contracts && npm run typecheck --workspaces --if-present",
     "typecheck:python": "uv run --directory apps/desktop-agent-python mypy src tests"
   },

@@ -132,6 +132,17 @@ def test_wechat_ingress_requires_identity_key() -> None:
         )
 
 
+def test_wechat_send_requires_identity_key() -> None:
+    with pytest.raises(ValueError, match="AGENT_IDENTITY_KEY"):
+        AgentOptions.from_environment(
+            {
+                "AGENT_WINDOWS_AUTOMATION_ENABLED": "true",
+                "AGENT_ALLOWED_PROCESSES": "WeChat.exe",
+                "AGENT_WECHAT_SEND_ENABLED": "true",
+            }
+        )
+
+
 def test_rejects_invalid_wechat_process_name() -> None:
     with pytest.raises(ValueError, match="AGENT_WECHAT_PROCESS"):
         AgentOptions.from_environment(

@@ -248,10 +248,11 @@ Server 接受注册后返回 `server.welcome`，其中包含 `heartbeatIntervalM
 （如"帮我找个三百块以内的静音鼠标"）当前判 `COMMAND_UNSUPPORTED`，LLM 补足解析
 将在 M6 实现（`docs/04` 的 LLM-02）。
 
-当微信 UIA 不提供稳定消息 ID 时，Python Agent 使用会话、发送者、规范化文本、分钟
-时间桶和可见顺序生成带本机密钥的 HMAC-SHA256 指纹。`conversationId` 和 `senderId`
-同样只发送 HMAC 标识，不发送微信显示名。Agent 内存去重只减少重复上报，最终幂等仍
-由 Control Server 的数据库唯一键保证。
+当微信 UIA 不提供稳定消息 ID 时，Python Agent 使用会话、发送者、规范化文本和
+可见顺序生成带本机密钥的 HMAC-SHA256 指纹。**不使用轮询时刻的分钟桶**：轮询时间会
+随每次读取变化，把同一可见消息变成新指纹；若控件暴露稳定消息 ID，则优先使用稳定 ID。
+`conversationId` 和 `senderId` 同样只发送 HMAC 标识，不发送微信显示名。Agent 内存
+去重只减少重复上报，最终幂等仍由 Control Server 的数据库唯一键保证。
 
 ### 下发桌面动作
 
@@ -462,6 +463,9 @@ Control Server 用 `rebuildTree` 还原成树再做脱敏与截断，`depth` 跳
 | `MULTIPLE_TARGET_WINDOWS` | 目标进程中匹配的窗口不止一个，无法唯一确定目标 | 否 |
 | `TARGET_WINDOW_LOST` | 已锁定的目标窗口已被关闭或替换 | 否 |
 | `TARGET_WINDOW_MISMATCH` | 前台窗口与预期目标不符 | 有限 |
+| `CONVERSATION_MISMATCH` | 当前会话标题的 HMAC 与命令中的 `conversationId` 不一致，拒绝发送 | 否 |
+| `CONVERSATION_TITLE_NOT_FOUND` | 无法唯一读取当前会话标题，拒绝发送 | 否 |
+| `CONVERSATION_VERIFICATION_UNAVAILABLE` | 未配置会话标识校验（缺 `AGENT_IDENTITY_KEY`），拒绝发送 | 否 |
 | `UI_ELEMENT_NOT_FOUND` | 控件定位失败 | 有限 |
 | `TARGET_PROCESS_EXCLUDED` | 该进程被观察排除列表过滤，未进入 UIA 遍历（`2026-10-24` 新增） | 否 |
 | `OBSERVATION_FAILED` | 决策循环某一轮未能取得观察（Agent 离线、超时或无载荷），转人工（`2026-11-02` 新增） | 有限 |

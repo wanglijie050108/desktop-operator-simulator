@@ -143,6 +143,9 @@ class SimulatedNotepadBackend(NotepadMouseSpikeBackend):
     def release_inputs(self) -> None:
         self.release_count += 1
 
+    def read_conversation_title(self, target: WindowTarget) -> str:
+        return "Test Conversation"
+
     def send_chat_text(self, target: WindowTarget, text: str) -> None:
         raise AssertionError("The mouse spike must not send chat text")
 

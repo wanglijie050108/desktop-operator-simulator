@@ -436,6 +436,49 @@ npm run test:spike:m0:wechat-send
 
 连续运行 20 次，成功率应不低于 90%。如果微信不暴露稳定消息 ID，使用会话、发送者、规范化文本、时间窗口和可见顺序生成消息指纹。
 
+### Spike B2：微信接收 + 去重 + 回复（代码完成，实机 BLOCKED）
+
+目标：验证“读取对方新消息 → HMAC 指纹 → 重复读取被去重 → 回复同一会话 → 读回回复”。
+
+前置条件：
+
+- 微信 4.x（`Weixin.exe`）已登录，打开一个**专用 1:1 测试会话**；
+- 手机或第二账号可发送测试消息；
+- `AGENT_IDENTITY_KEY`（至少 32 字节 hex）已设置；
+- 已知标题控件 `current_chat_name_label` 与消息列表 `chat_message_list`。
+
+运行：
+
+```powershell
+$env:WECHAT_SPIKE_CONFIRM = "1"
+$env:WECHAT_EXPECTED_CONVERSATION = "专用测试会话名"
+$env:WECHAT_SPIKE_TITLE_AUTOMATION_ID = "current_chat_name_label"
+$env:AGENT_IDENTITY_KEY = "<64 hex chars>"
+$env:AGENT_ARTIFACT_DIR = "C:\automation-data\artifacts"
+npm run test:spike:m0:wechat-receive
+```
+
+工具逐轮打印唯一探测文本，操作者用手机/第二账号发送；工具读取、去重、回复
+`【HOS-ACK】…` 并读回。报告只保存会话名哈希/长度与探测文本哈希，不落盘明文。
+
+失败码：
+
+| 错误码 | 含义 |
+|---|---|
+| `MESSAGE_NOT_RECEIVED` | 等待对方探测消息超时 |
+| `DUPLICATE_BEFORE_REGISTER` | 首次读取时指纹已在去重集合中 |
+| `DEDUPLICATION_FAILED` | 第二次读取未被去重 |
+| `REPLY_NOT_OBSERVED` | 回复未在消息列表/控件树中读回 |
+| `CONVERSATION_MISMATCH` / `CONVERSATION_TITLE_NOT_FOUND` | 会话标题校验失败 |
+| `TARGET_WINDOW_NOT_FOREGROUND` | 发送前目标窗口不在前台 |
+| `SPIKE_CONFIRMATION_REQUIRED` | 未设置 `WECHAT_SPIKE_CONFIRM=1` |
+
+**当前实机状态（2026-11-30）**：BLOCKED。微信 4.2.1.9 只暴露 4 个 Qt 空壳节点，
+4.1.12.26 与 4.1.8.28 只有 3 个，4.1.8.107 只有 2 个；`WM_GETOBJECT(OBJID_CLIENT)=0`，
+窗口未注册 UIA 提供程序；
+开启讲述人后仍无变化。未使用写 `Weixin.dll` 内存的热激活方案（ADR-011）。
+在该环境下运行本 Spike 只会得到 `MESSAGE_NOT_RECEIVED`，不能作为接收通过的证据。
+
 ### Spike C：浏览器自动化
 
 目标：
@@ -447,6 +490,17 @@ npm run test:spike:m0:wechat-send
 - 保存失败截图和 Playwright trace。
 
 AI 和购物流程各运行 20 次，成功率应不低于 90%。不得通过自动识别或绕过验证码提高成功率。
+
+AI 页面本地夹具验证（**非真实站点**）：
+
+```bash
+AI_PAGE_FIXTURE=1 AI_PAGE_SPIKE_ITERATIONS=20 AI_PAGE_SPIKE_DELAY_MS=100 \
+  npm run test:spike:m2:ai-page
+```
+
+夹具页面 `tests/fixtures/ai-page-fixture.html` 匹配 AI Adapter 的选择器，用于验证
+Adapter/工作流/20 轮循环；报告 `mode: "fixture"`，不得表述为真实站点 20 轮。
+2026-11-30 真实 DeepSeek 20 轮因登录失效/验证码风控 BLOCKED，详见 `docs/08`。
 
 ## 13. 环境验收
 

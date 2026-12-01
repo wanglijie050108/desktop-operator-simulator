@@ -107,4 +107,72 @@ describe("server configuration", () => {
       );
     },
   );
+
+  it("keeps the AI page adapter disabled when AI_PAGE_URL is absent", () => {
+    expect(loadServerConfig({}).aiPage).toBeUndefined();
+    expect(loadServerConfig({ AI_PAGE_URL: "   " }).aiPage).toBeUndefined();
+  });
+
+  it("parses AI page configuration with defaults", () => {
+    expect(loadServerConfig({ AI_PAGE_URL: "https://chat.deepseek.com" }).aiPage).toStrictEqual({
+      adapterVersion: "ai-page-playwright-v1",
+      headless: true,
+      profileDir: "./data/browser-profile/ai",
+      timeoutMs: 60_000,
+      url: "https://chat.deepseek.com/",
+    });
+  });
+
+  it("parses AI page overrides", () => {
+    expect(
+      loadServerConfig({
+        AI_PAGE_ADAPTER_VERSION: "ai-page-v2",
+        AI_PAGE_HEADLESS: "false",
+        AI_PAGE_PROFILE_DIR: "./data/profiles/deepseek",
+        AI_PAGE_TIMEOUT_MS: "45000",
+        AI_PAGE_URL: "https://chat.deepseek.com/",
+      }).aiPage,
+    ).toStrictEqual({
+      adapterVersion: "ai-page-v2",
+      headless: false,
+      profileDir: "./data/profiles/deepseek",
+      timeoutMs: 45_000,
+      url: "https://chat.deepseek.com/",
+    });
+  });
+
+  it("allows an http local AI fixture URL", () => {
+    expect(loadServerConfig({ AI_PAGE_URL: "http://127.0.0.1:3000/ai" }).aiPage?.url).toBe(
+      "http://127.0.0.1:3000/ai",
+    );
+  });
+
+  it.each([
+    [{ AI_PAGE_URL: "ftp://example.com" }, "http or https"],
+    [{ AI_PAGE_URL: "not-a-url" }, "absolute URL"],
+    [{ AI_PAGE_URL: "https://user:pass@example.com" }, "credentials"],
+    [
+      { AI_PAGE_PROFILE_DIR: " ", AI_PAGE_URL: "https://chat.deepseek.com/" },
+      "AI_PAGE_PROFILE_DIR",
+    ],
+    [{ AI_PAGE_HEADLESS: "yes", AI_PAGE_URL: "https://chat.deepseek.com/" }, "AI_PAGE_HEADLESS"],
+    [
+      { AI_PAGE_TIMEOUT_MS: "90000", AI_PAGE_URL: "https://chat.deepseek.com/" },
+      "between 1 and 89999",
+    ],
+    [{ AI_PAGE_TIMEOUT_MS: "0", AI_PAGE_URL: "https://chat.deepseek.com/" }, "positive integer"],
+    [
+      { AI_PAGE_ADAPTER_VERSION: " ", AI_PAGE_URL: "https://chat.deepseek.com/" },
+      "AI_PAGE_ADAPTER_VERSION",
+    ],
+    [
+      {
+        AI_PAGE_ADAPTER_VERSION: "x".repeat(101),
+        AI_PAGE_URL: "https://chat.deepseek.com/",
+      },
+      "AI_PAGE_ADAPTER_VERSION",
+    ],
+  ])("rejects invalid AI page configuration", (environment, message) => {
+    expect(() => loadServerConfig(environment)).toThrow(message);
+  });
 });

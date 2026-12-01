@@ -74,6 +74,8 @@ class FakeWindowsBackend(WindowsBackend):
         self.clipboard_text: str | None = None
         self.sent_keys: str | None = None
         self.sent_chat_text: tuple[WindowTarget, str] | None = None
+        self.conversation_title = "Test Conversation"
+        self.conversation_title_error: Exception | None = None
         self.screenshot: tuple[WindowTarget, Path] | None = None
         self.release_count = 0
         self.window_rect = TARGET_WINDOW
@@ -145,6 +147,11 @@ class FakeWindowsBackend(WindowsBackend):
     def send_chat_text(self, target: WindowTarget, text: str) -> None:
         self.sent_chat_text = (target, text)
 
+    def read_conversation_title(self, target: WindowTarget) -> str:
+        if self.conversation_title_error is not None:
+            raise self.conversation_title_error
+        return self.conversation_title
+
     def capture_window(self, target: WindowTarget, destination: Path) -> None:
         self.screenshot = (target, destination)
 
@@ -185,6 +192,7 @@ def wechat_executor(
         allowed_processes=frozenset({"WeChat.exe"}),
         artifact_directory=artifact_directory,
         wechat_process_name="WeChat.exe",
+        conversation_identifier=lambda title: f"id:{title}",
     )
 
 
@@ -441,7 +449,7 @@ async def test_sends_wechat_text_after_activating_wechat_window(tmp_path: Path) 
     result = await desktop_executor.execute(
         payload(
             "WECHAT_SEND_TEXT",
-            {"conversationId": "x", "text": "safe reply fixture"},
+            {"conversationId": "id:Test Conversation", "text": "safe reply fixture"},
         ),
         Event(),
     )
@@ -459,12 +467,101 @@ async def test_wechat_send_requires_foreground_after_activation(tmp_path: Path) 
     backend.foreground = False
 
     result = await desktop_executor.execute(
-        payload("WECHAT_SEND_TEXT", {"conversationId": "x", "text": "safe reply fixture"}),
+        payload(
+            "WECHAT_SEND_TEXT",
+            {"conversationId": "id:Test Conversation", "text": "safe reply fixture"},
+        ),
         Event(),
     )
 
     assert result == CommandExecutionResult.failed("TARGET_WINDOW_MISMATCH")
     assert backend.sent_chat_text is None
+
+
+@pytest.mark.asyncio
+async def test_wechat_send_rejects_a_mismatched_conversation(tmp_path: Path) -> None:
+    backend = FakeWindowsBackend()
+    desktop_executor = wechat_executor(backend, tmp_path)
+
+    result = await desktop_executor.execute(
+        payload(
+            "WECHAT_SEND_TEXT",
+            {"conversationId": "id:Another Conversation", "text": "safe reply fixture"},
+        ),
+        Event(),
+    )
+
+    assert result == CommandExecutionResult.failed("CONVERSATION_MISMATCH")
+    assert backend.sent_chat_text is None
+
+
+@pytest.mark.asyncio
+async def test_wechat_send_rejects_a_missing_conversation_title(tmp_path: Path) -> None:
+    backend = FakeWindowsBackend()
+    desktop_executor = wechat_executor(backend, tmp_path)
+    backend.conversation_title_error = DesktopActionFailure("CONVERSATION_TITLE_NOT_FOUND")
+
+    result = await desktop_executor.execute(
+        payload(
+            "WECHAT_SEND_TEXT",
+            {"conversationId": "id:Test Conversation", "text": "safe reply fixture"},
+        ),
+        Event(),
+    )
+
+    assert result == CommandExecutionResult.failed("CONVERSATION_TITLE_NOT_FOUND")
+    assert backend.sent_chat_text is None
+
+
+@pytest.mark.asyncio
+async def test_wechat_send_requires_conversation_verification(tmp_path: Path) -> None:
+    backend = FakeWindowsBackend()
+    desktop_executor = WindowsDesktopActionExecutor(
+        backend,
+        allowed_processes=frozenset({"WeChat.exe"}),
+        artifact_directory=tmp_path,
+        wechat_process_name="WeChat.exe",
+    )
+
+    result = await desktop_executor.execute(
+        payload(
+            "WECHAT_SEND_TEXT",
+            {"conversationId": "id:Test Conversation", "text": "safe reply fixture"},
+        ),
+        Event(),
+    )
+
+    assert result == CommandExecutionResult.failed("CONVERSATION_VERIFICATION_UNAVAILABLE")
+    assert backend.sent_chat_text is None
+
+
+@pytest.mark.asyncio
+async def test_wechat_send_accepts_a_matching_hmac_conversation_id(tmp_path: Path) -> None:
+    from desktop_agent.wechat_ingress import IdentityHasher
+
+    hasher = IdentityHasher(b"test-identity-key-32-bytes-long!!")
+    backend = FakeWindowsBackend()
+    desktop_executor = WindowsDesktopActionExecutor(
+        backend,
+        allowed_processes=frozenset({"WeChat.exe"}),
+        artifact_directory=tmp_path,
+        wechat_process_name="WeChat.exe",
+        conversation_identifier=lambda title: hasher.identifier("conversation", title),
+    )
+
+    result = await desktop_executor.execute(
+        payload(
+            "WECHAT_SEND_TEXT",
+            {
+                "conversationId": hasher.identifier("conversation", "Test Conversation"),
+                "text": "safe reply fixture",
+            },
+        ),
+        Event(),
+    )
+
+    assert result.outcome is CommandOutcome.SUCCEEDED
+    assert backend.sent_chat_text == (TARGET, "safe reply fixture")
 
 
 @pytest.mark.asyncio

@@ -23,7 +23,8 @@
     "@sinclair/typebox": "0.34.52",
     "better-sqlite3": "13.0.3",
     "drizzle-orm": "0.45.3",
-    "fastify": "5.12.5"
+    "fastify": "5.12.5",
+    "playwright": "1.63.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "9.6.0",

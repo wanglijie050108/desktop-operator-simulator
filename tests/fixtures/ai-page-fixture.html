@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Page Fixture</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      body {
+        margin: 0;
+        background: #f5f6f8;
+        color: #1f2328;
+      }
+      .fixture-banner {
+        padding: 8px 16px;
+        background: #b42318;
+        color: #fff;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      main {
+        max-width: 860px;
+        margin: 48px auto;
+        padding: 24px;
+        background: #fff;
+        border: 1px solid #d0d7de;
+        border-radius: 12px;
+      }
+      #messages {
+        min-height: 120px;
+        margin-bottom: 24px;
+      }
+      .ds-message {
+        margin: 12px 0;
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: #f6f8fa;
+        white-space: pre-wrap;
+      }
+      .composer {
+        display: flex;
+        gap: 12px;
+        align-items: flex-end;
+      }
+      textarea {
+        flex: 1;
+        min-height: 64px;
+        padding: 10px 12px;
+        border: 1px solid #d0d7de;
+        border-radius: 10px;
+        font: inherit;
+        resize: vertical;
+      }
+      .ds-button {
+        width: 44px;
+        height: 44px;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        cursor: pointer;
+        user-select: none;
+      }
+      .ds-button--primary.ds-button--filled.ds-button--circle {
+        background: #1f6feb;
+        color: #fff;
+      }
+      .ds-button--disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="fixture-banner">测试夹具 · 非真实 AI 站点</div>
+    <main>
+      <div id="messages" aria-label="回答区"></div>
+      <div class="composer">
+        <textarea placeholder="给 DeepSeek 发送消息 "></textarea>
+        <div
+          id="send"
+          role="button"
+          aria-label="发送"
+          class="ds-button ds-button--primary ds-button--filled ds-button--circle ds-button--disabled"
+        >
+          ➤
+        </div>
+      </div>
+    </main>
+    <script>
+      const input = document.querySelector("textarea");
+      const send = document.getElementById("send");
+      const messages = document.getElementById("messages");
+
+      function syncButton() {
+        send.classList.toggle("ds-button--disabled", input.value.trim() === "");
+      }
+
+      function answer() {
+        const text = input.value.trim();
+        if (text === "" || send.classList.contains("ds-button--disabled")) {
+          return;
+        }
+        const match = text.match(/HOS-AI-\d{2}/u);
+        const marker = match === null ? "FIXTURE-OK" : match[0];
+        input.value = "";
+        syncButton();
+        const message = document.createElement("div");
+        message.className = "ds-message";
+        message.textContent = `问题：${text}`;
+        messages.appendChild(message);
+        setTimeout(() => {
+          const answerNode = document.createElement("div");
+          answerNode.className = "ds-markdown ds-assistant-message-main-content";
+          answerNode.textContent = marker;
+          messages.appendChild(answerNode);
+        }, 250);
+      }
+
+      input.addEventListener("input", syncButton);
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          answer();
+        }
+      });
+      send.addEventListener("click", answer);
+    </script>
+  </body>
+</html>

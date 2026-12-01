@@ -1,8 +1,21 @@
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 7070;
 const LOOPBACK_HOSTS = new Set([DEFAULT_HOST, "localhost", "::1"]);
+const DEFAULT_AI_PAGE_PROFILE_DIR = "./data/browser-profile/ai";
+const DEFAULT_AI_PAGE_TIMEOUT_MS = 60_000;
+const MAXIMUM_AI_PAGE_TIMEOUT_MS = 89_999;
+const DEFAULT_AI_PAGE_ADAPTER_VERSION = "ai-page-playwright-v1";
+
+export interface AiPageConfig {
+  adapterVersion: string;
+  headless: boolean;
+  profileDir: string;
+  timeoutMs: number;
+  url: string;
+}
 
 export interface ServerConfig {
+  aiPage?: AiPageConfig;
   allowedShoppingDomains: string[];
   artifactCleanupIntervalMs: number;
   artifactDir: string;
@@ -125,7 +138,9 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
     throw new Error("TASK_REAPER_INTERVAL_MS must be at least 1000");
   }
 
+  const aiPage = loadAiPageConfig(environment);
   return {
+    ...(aiPage === undefined ? {} : { aiPage }),
     allowedShoppingDomains: [...new Set(allowedShoppingDomains)],
     artifactCleanupIntervalMs,
     artifactDir,
@@ -139,6 +154,78 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
     reaperIntervalMs,
     trustedSenderIds: [...new Set(trustedSenderIds)],
   };
+}
+
+function loadAiPageConfig(environment: NodeJS.ProcessEnv): AiPageConfig | undefined {
+  const rawUrl = environment.AI_PAGE_URL?.trim();
+  if (rawUrl === undefined || rawUrl === "") {
+    return undefined;
+  }
+
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error("AI_PAGE_URL must be an absolute URL");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new Error("AI_PAGE_URL must use http or https");
+  }
+  if (url.username.length > 0 || url.password.length > 0) {
+    throw new Error("AI_PAGE_URL must not contain credentials");
+  }
+
+  const rawProfileDir = environment.AI_PAGE_PROFILE_DIR;
+  const profileDir =
+    rawProfileDir === undefined ? DEFAULT_AI_PAGE_PROFILE_DIR : rawProfileDir.trim();
+  if (profileDir.length === 0) {
+    throw new Error("AI_PAGE_PROFILE_DIR must not be empty");
+  }
+
+  const headless = readOptionalBoolean(environment.AI_PAGE_HEADLESS, true, "AI_PAGE_HEADLESS");
+  const timeoutMs = readOptionalInteger(
+    environment.AI_PAGE_TIMEOUT_MS,
+    DEFAULT_AI_PAGE_TIMEOUT_MS,
+    "AI_PAGE_TIMEOUT_MS",
+  );
+  if (timeoutMs < 1 || timeoutMs > MAXIMUM_AI_PAGE_TIMEOUT_MS) {
+    throw new Error(
+      `AI_PAGE_TIMEOUT_MS must be between 1 and ${String(MAXIMUM_AI_PAGE_TIMEOUT_MS)}`,
+    );
+  }
+
+  const adapterVersion = (
+    environment.AI_PAGE_ADAPTER_VERSION ?? DEFAULT_AI_PAGE_ADAPTER_VERSION
+  ).trim();
+  if (adapterVersion.length === 0 || adapterVersion.length > 100) {
+    throw new Error("AI_PAGE_ADAPTER_VERSION must contain between 1 and 100 characters");
+  }
+
+  return {
+    adapterVersion,
+    headless,
+    profileDir,
+    timeoutMs,
+    url: url.toString(),
+  };
+}
+
+function readOptionalBoolean(
+  rawValue: string | undefined,
+  defaultValue: boolean,
+  name: string,
+): boolean {
+  if (rawValue === undefined) {
+    return defaultValue;
+  }
+  const normalized = rawValue.trim().toLowerCase();
+  if (normalized === "true") {
+    return true;
+  }
+  if (normalized === "false") {
+    return false;
+  }
+  throw new Error(`${name} must be true or false`);
 }
 
 function readOptionalInteger(

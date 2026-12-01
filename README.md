@@ -15,8 +15,8 @@ Windows 质量门与 CI；真实微信**接收**、两秒急停实测与
 完成；微信 UIA 读取来源（`wechat_source.py`）、剪贴板粘贴文本回复与 Node 真实
 `DesktopAgentChatReplyAdapter` 的静态代码已实现并通过 mock 单测。发送侧已按微信 4.x
 控件树校准并取得 **20 轮 20/20 发送 + 读回**实机证据，接收侧仍未实机校准；
-AI 页面和购物站点仍未接入。Windows 全链路 E2E、备份视频、版本与账号固化尚未完成，
-必须先通过 M0 Spike。
+AI 页面 Adapter 已实现并接入，但真实 20 轮仍 BLOCKED；购物站点 Adapter 尚未实现。
+Windows 全链路 E2E、备份视频、版本与账号固化尚未完成，必须先通过 M0 Spike。
 
 **方案 B（AI 自主决策）状态**：设计已冻结（ADR-010），跨平台切片已落地——观察层
 `DESKTOP_INSPECT_TREE`、LLM 提议适配器（默认失败关闭）、五重校验链、确定性 verifier、
@@ -38,6 +38,9 @@ AI 页面和购物站点仍未接入。Windows 全链路 E2E、备份视频、�
 - [设计说明](docs/11-design-overview.md)
 - [答辩演示脚本](docs/12-demo-script.md)
 - [架构与方案评估](docs/13-architecture-fit-analysis.md)
+- [方案 B 设计](docs/14-plan-b-design.md)
+- [阶段进度报告（2026-12-01）](docs/15-progress-report.md)
+- [历史报告与方案归档](docs/records/)
 
 机器可读 API 草案见 [OpenAPI 契约](contracts/openapi.yaml)。
 
@@ -90,6 +93,9 @@ npm run check
 npm run test:stability:m1
 ```
 
+该测试已于 2026-11-30 在 Windows 11 主机通过（7,200,000 ms，`result: "passed"`）；
+它验证连接与重连，不包含真实桌面 UI 操作。
+
 Windows M0 记事本基础动作验证固定执行 20 轮，并把脱敏 JSON 报告写入 Agent
 artifact 目录：
 
@@ -128,6 +134,20 @@ npm run test:spike:m0:wechat-send
 ```
 
 每轮发送唯一探测文本并读回验证；报告只保存会话名的哈希与长度，探测文本不落盘。
+
+接收侧“接收 → 去重 → 回复”Spike 使用同一套标题定位与 `AGENT_IDENTITY_KEY`，由操作者
+按提示用手机/第二账号逐条发送探测消息：
+
+```powershell
+$env:WECHAT_EXPECTED_CONVERSATION = "专用测试会话名"
+$env:WECHAT_SPIKE_TITLE_AUTOMATION_ID = "current_chat_name_label"
+$env:AGENT_IDENTITY_KEY = "<64 hex chars>"
+$env:WECHAT_SPIKE_CONFIRM = "1"
+npm run test:spike:m0:wechat-receive
+```
+
+注意：微信 4.x 的 UIA 控件树依赖该版本/账号是否暴露无障碍提供程序；当前目标机
+（Weixin 4.2.1.9 / 4.1.12.26）只暴露 Qt 空壳，接收 Spike 会失败关闭，不能视为接收通过。
 
 管理台桌面和移动视口检查使用脱敏的本地 AI 与商品 API fixture：
 
@@ -169,6 +189,9 @@ Python Agent 默认使用失败关闭执行器，未配置 Windows 自动化时�
 、`AGENT_NAME`、`AGENT_WINDOWS_AUTOMATION_ENABLED`、`AGENT_ALLOWED_PROCESSES`
 和 `AGENT_ARTIFACT_DIR` 覆盖本地默认配置。白名单标识使用脱敏稳定 ID；购物域名
 和 Agent 进程白名单使用逗号分隔的纯名称。不得在这些配置中存放账号凭据。
+AI 页面 Adapter 由 `AI_PAGE_URL` 启用，另有 `AI_PAGE_PROFILE_DIR`、
+`AI_PAGE_HEADLESS`、`AI_PAGE_TIMEOUT_MS` 与 `AI_PAGE_ADAPTER_VERSION`；未设置
+`AI_PAGE_URL` 时保持 `ADAPTER_NOT_CONFIGURED` 失败关闭。
 
 ## 架构原则
 
@@ -191,7 +214,9 @@ Python Agent 默认使用失败关闭执行器，未配置 Windows 自动化时�
   （ADR-010 引入决策层、ADR-011 微信通道不采用）
 - 方案评估与歧义澄清：[`docs/13-architecture-fit-analysis.md`](docs/13-architecture-fit-analysis.md)
 
-**注意：决策层目前尚未实现**（无 LLM 客户端、无决策循环），实施项见
+**注意：决策层跨平台切片已实现**（OpenAI 兼容提议适配器、五级校验、决策循环、
+确定性 verifier、三重预算、轨迹持久化与回放），但**默认关闭**；真实桌面观察、
+真实模型质量与站点成功率尚未验证。实施项见
 [`docs/04-implementation-plan.md`](docs/04-implementation-plan.md) 的 M6，
 事实状态以 [`docs/08-development-status.md`](docs/08-development-status.md) 为准。
 

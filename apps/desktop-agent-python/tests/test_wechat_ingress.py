@@ -75,14 +75,16 @@ def test_hashes_identifiers_without_exposing_labels() -> None:
     assert "Sender" not in sender
 
 
-def test_fingerprint_normalizes_text_and_uses_minute_bucket() -> None:
+def test_fingerprint_is_stable_across_polls_and_normalizes_text() -> None:
     hasher = IdentityHasher(HMAC_KEY)
     first = visible_message(content="Ａ  test\n request")
     equivalent = VisibleChatMessage(
         conversation_label="Test Conversation",
         sender_label="Test Sender",
         content="A test request",
-        observed_at=NOW + timedelta(seconds=20),
+        # A later poll must not change the fingerprint: observed_at is the poll clock, not
+        # a stable message timestamp, so it cannot participate in visible-message identity.
+        observed_at=NOW + timedelta(minutes=2),
         visible_index=3,
     )
     next_position = visible_message(content="A test request", visible_index=4)

@@ -1,10 +1,15 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 
 from desktop_agent.policy import ALL_DESKTOP_ACTIONS, AgentCommandPolicy
+from desktop_agent.protocol import (
+    DesktopInspectTreeArguments,
+    DesktopInspectTreePayload,
+)
 
 
 def test_parse_empty_allowlist_enables_known_actions() -> None:
@@ -53,3 +58,21 @@ def test_all_mouse_actions_are_known_and_selectable() -> None:
         {"MOUSE_CLICK", "MOUSE_SCROLL"}
     )
     assert AgentCommandPolicy(mouse_actions) is not None
+
+
+def test_observation_action_is_allowlisted_and_accepted() -> None:
+    assert "DESKTOP_INSPECT_TREE" in ALL_DESKTOP_ACTIONS
+    assert AgentCommandPolicy.parse_allowed_actions("DESKTOP_INSPECT_TREE") == frozenset(
+        {"DESKTOP_INSPECT_TREE"}
+    )
+
+    now = datetime.now(UTC)
+    command = DesktopInspectTreePayload(
+        command_id=uuid4(),
+        task_id=uuid4(),
+        expires_at=now + timedelta(minutes=1),
+        action="DESKTOP_INSPECT_TREE",
+        arguments=DesktopInspectTreeArguments(process_name="notepad.exe"),
+    )
+
+    assert AgentCommandPolicy().evaluate(command, now) is None

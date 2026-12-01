@@ -1,9 +1,14 @@
+import { createAiPageAdapter } from "./adapters/ai-page-adapter-factory.js";
+import type { AiQuestionAdapter } from "./adapters/ai-question-adapter.js";
 import { buildApp } from "./app.js";
 import { loadServerConfig } from "./config.js";
 
 try {
   const config = loadServerConfig();
+  const aiAdapter: AiQuestionAdapter | undefined =
+    config.aiPage === undefined ? undefined : createAiPageAdapter(config.aiPage);
   const app = await buildApp({
+    ...(aiAdapter === undefined ? {} : { aiAdapter }),
     allowedShoppingDomains: config.allowedShoppingDomains,
     artifactCleanupIntervalMs: config.artifactCleanupIntervalMs,
     artifactDir: config.artifactDir,
@@ -19,7 +24,11 @@ try {
 
   async function shutdown(signal: NodeJS.Signals): Promise<void> {
     app.log.info({ signal }, "Stopping control server");
-    await app.close();
+    try {
+      await app.close();
+    } finally {
+      await aiAdapter?.close?.();
+    }
   }
 
   process.once("SIGINT", () => {

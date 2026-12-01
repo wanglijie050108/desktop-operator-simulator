@@ -116,9 +116,11 @@ pywinauto、Windows 输入、剪贴板、截图和微信 Adapter 必须隔离在
 
 ### 3.3 Browser Worker
 
-**实现状态：尚未实现。** `apps/control-server` 当前不含任何 Playwright 代码，本节是
-设计目标而非现状；真实浏览器 Adapter 属未验证项（见
-[`08-development-status.md`](08-development-status.md)）。
+**实现状态（2026-11-30）：AI 页面 Playwright Adapter 已实现并接入 Control Server
+启动装配，但还不是独立 Browser Worker 进程；购物站点 Adapter 仍未实现。**
+`apps/control-server` 已有 `ai-page-driver.ts` / `ai-page-playwright-adapter.ts`，
+由 `AI_PAGE_URL` 环境变量门控，默认关闭；真实 20 轮 AI 问答与购物站点抓取仍未验证
+（见 [`08-development-status.md`](08-development-status.md)）。
 
 方案 B 下商品链路的默认操作层面是**桌面 GUI**（AI 用鼠标键盘操作浏览器，ADR-010），
 因此 Browser Worker 的定位调整为**可选快路径与观察来源**，不再是购物主路径的必经组件：

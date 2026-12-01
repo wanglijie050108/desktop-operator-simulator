@@ -90,6 +90,20 @@ Agent。pywinauto 使用 Windows 条件依赖，在 macOS/Linux 上不会安装�
 | `ARTIFACT_CLEANUP_INTERVAL_MS` | `3600000` | 清理扫描间隔，≥10000 |
 | `TASK_REAPER_INTERVAL_MS` | `10000` | 超时/中断扫描间隔，≥1000 |
 
+AI 页面 Playwright Adapter 变量（设置 `AI_PAGE_URL` 后启用；未设置时保持
+`ADAPTER_NOT_CONFIGURED`）：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `AI_PAGE_URL` | 空 | 目标 AI 页面 URL；仅接受 http/https，不含凭据 |
+| `AI_PAGE_PROFILE_DIR` | `./data/browser-profile/ai` | Chromium 持久化 Profile 目录（含登录会话，不得提交） |
+| `AI_PAGE_HEADLESS` | `true` | 是否无头运行；首次手动登录可设 `false` |
+| `AI_PAGE_TIMEOUT_MS` | `60000` | 回答等待上限，1–89999，必须小于工作流 90 秒硬超时 |
+| `AI_PAGE_ADAPTER_VERSION` | `ai-page-playwright-v1` | 写入任务结果的来源标识，1–100 字符 |
+
+首次使用需用专用测试账号在 `AI_PAGE_PROFILE_DIR` 中手动登录目标站点；登录失效或
+出现验证码时 Adapter 失败关闭并转 `WAITING_FOR_HUMAN`，不自动绕过。
+
 方案 B 决策层变量（M6 实现后生效；未配置时决策适配器失败关闭）：
 
 | 变量 | 默认值 | 说明 |
@@ -114,6 +128,9 @@ Agent。pywinauto 使用 Windows 条件依赖，在 macOS/Linux 上不会安装�
 | `AGENT_ALLOWED_PROCESSES` | 空 | 启用 Windows 动作时必填；逗号分隔纯进程名，禁止路径 |
 | `AGENT_ARTIFACT_DIR` | `data/artifacts/desktop-agent` | Agent 窗口截图目录 |
 | `AGENT_WECHAT_PROCESS` | `Weixin.exe` | 微信 4.x 为 `Weixin.exe`，3.x 为 `WeChat.exe`；必须同时出现在 `AGENT_ALLOWED_PROCESSES` 中 |
+| `AGENT_WECHAT_INGRESS_ENABLED` | `false` | 启用微信接收上报；需要 Windows 自动化与 `AGENT_IDENTITY_KEY` |
+| `AGENT_WECHAT_SEND_ENABLED` | `false` | 声明 `wechat.send`；需要 `AGENT_IDENTITY_KEY`，发送前校验会话标题 HMAC |
+| `AGENT_IDENTITY_KEY` | 空 | 微信会话/发送者 HMAC 密钥（hex，至少 32 字节）；ingress/send 启用时必填 |
 | `WECHAT_PROCESS_NAME` | `Weixin.exe` | 只读取证与收发 Spike 使用；仅允许 `Weixin.exe`/`WeChat.exe`，禁止路径 |
 | `WECHAT_WINDOW_TITLE_CONTAINS` | 空 | 多顶层窗口时用于收窄只读取证目标 |
 
@@ -185,6 +202,8 @@ $env:AGENT_COORDINATE_MOUSE_PROFILE = "1920x1080@96"
 | Windows 基础动作 | `npm run test:spike:m0:notepad` | 20 轮完成且报告通过率 ≥95% |
 | Windows 鼠标动作 | `npm run test:spike:m0:notepad-mouse` | 20 轮完成且报告通过率 ≥95%，指针/插入点/选区/滚动均被读回验证 |
 | 微信 UIA 取证 | `npm run test:spike:m0:wechat-inspect` | 生成脱敏结构报告，人工确认未截断 |
+| 微信接收/去重/回复 | `npm run test:spike:m0:wechat-receive` | 20 轮 ≥90%；当前目标微信无 UIA 提供程序时预期失败关闭（BLOCKED） |
+| AI 页面本地夹具 | `AI_PAGE_FIXTURE=1 npm run test:spike:m2:ai-page` | 20 轮夹具验证；不代表真实 AI 站点 |
 
 也可以直接用文件方式打开离线夹具，无需任何服务：
 
