@@ -216,7 +216,7 @@ AI 页面 Adapter 由 `AI_PAGE_URL` 启用，另有 `AI_PAGE_PROFILE_DIR`、
 微信视觉接收由 Python 侧 `AGENT_WECHAT_INGRESS_MODE=visual`（可选 `CONTROL_SERVER_HTTP_URL`、
 `AGENT_WECHAT_VISUAL_CONVERSATION`、`AGENT_WECHAT_VISUAL_MESSAGE_REGION`）与 Control Server 侧
 `VISION_API_BASE` / `VISION_API_KEY` / `VISION_MODEL`（未设时回落 `LLM_*`）启用；未配置时
-`POST /api/v1/vision/chat-extract` 保持 `503 VISION_NOT_CONFIGURED` 失败关闭。
+`POST /api/v1/vision/chat-extract` 保持 `503 VISION_NOT_CONFIGURED` 失败关闭。Control Server 启动时会自动加载仓库根目录 gitignored 的 `.env`（可参考 `.env.example` 配置腾讯云 Token Plan `/plan/v3` + `hy4-flash`，若宿主机启用代理需在 `NO_PROXY` 中包含 `tokenhub.tencentmaas.com`；设 `HOS_DISABLE_DOTENV=1` 可跳过加载）。
 
 ## 架构原则
 

@@ -868,3 +868,51 @@ def test_send_chat_text_falls_back_to_text_pattern(
 
     assert chat.texts() == ["hello"]
     assert keyboard.keys == ["^v", "{ENTER}"]
+
+
+class NullCaptureWindow(FakeWindow):
+    """Window whose pywinauto capture_as_image() returns None."""
+
+    def capture_as_image(self) -> None:  # type: ignore[override]
+        return None
+
+
+def test_capture_window_png_handles_minimized_blank_and_rect_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PIL import Image, ImageGrab
+
+    window = NullCaptureWindow(8, 80, "微信")
+    backend = backend_with_windows([window], {80: r"C:\Program Files\Tencent\Weixin\Weixin.exe"})
+    target = WindowTarget(8, 80, "weixin", "微信")
+
+    backend._win32gui = SimpleNamespace(IsIconic=lambda _hwnd: True)
+    with pytest.raises(DesktopActionFailure, match="TARGET_WINDOW_MINIMIZED"):
+        backend.capture_window_png(target)
+
+    backend._win32gui = SimpleNamespace(
+        IsIconic=lambda _hwnd: False,
+        GetWindowRect=lambda _hwnd: (0, 0, 0, 0),
+    )
+    with pytest.raises(DesktopActionFailure, match="CAPTURE_IMAGE_BLANK"):
+        backend.capture_window_png(target)
+
+    captured_boxes: list[tuple[int, int, int, int]] = []
+
+    def fake_grab(
+        *,
+        bbox: tuple[int, int, int, int],
+        all_screens: bool = False,
+    ) -> Image.Image:
+        assert all_screens is True
+        captured_boxes.append(bbox)
+        return Image.new("RGB", (400, 300), (245, 245, 245))
+
+    monkeypatch.setattr(ImageGrab, "grab", fake_grab)
+    backend._win32gui = SimpleNamespace(
+        IsIconic=lambda _hwnd: False,
+        GetWindowRect=lambda _hwnd: (100, 100, 500, 400),
+    )
+    png_bytes = backend.capture_window_png(target)
+    assert captured_boxes == [(100, 100, 500, 400)]
+    assert png_bytes.startswith(b"\x89PNG")

@@ -185,7 +185,7 @@ describe("server configuration", () => {
       }).vision,
     ).toStrictEqual({
       apiBase: "https://llm.example/v1",
-      defaultTimeoutMs: 30_000,
+      defaultTimeoutMs: 45_000,
       model: "qwen-vl-plus",
     });
   });

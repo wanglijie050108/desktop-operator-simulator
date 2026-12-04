@@ -750,7 +750,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
         const result = await visionExtractor.extract({
           imageBase64: request.body.imageBase64,
           mimeType: request.body.mimeType,
-          signal: AbortSignal.timeout(30_000),
+          signal: AbortSignal.timeout(45_000),
           ...(request.body.titleImageBase64 === undefined
             ? {}
             : { titleImageBase64: request.body.titleImageBase64 }),

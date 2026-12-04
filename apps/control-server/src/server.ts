@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 import { createAiPageAdapter } from "./adapters/ai-page-adapter-factory.js";
 import type { AiQuestionAdapter } from "./adapters/ai-question-adapter.js";
 import {
@@ -6,6 +9,13 @@ import {
 } from "./adapters/vision-chat-extractor.js";
 import { buildApp } from "./app.js";
 import { loadServerConfig } from "./config.js";
+
+if (process.env.HOS_DISABLE_DOTENV !== "1") {
+  const envPath = fileURLToPath(new URL("../../../.env", import.meta.url));
+  if (existsSync(envPath)) {
+    process.loadEnvFile(envPath);
+  }
+}
 
 try {
   const config = loadServerConfig();

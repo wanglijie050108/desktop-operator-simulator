@@ -231,7 +231,7 @@ describe("vision chat extractor", () => {
     ).rejects.toMatchObject({ code: "VISION_UNAVAILABLE" });
   });
 
-  it("rejects invalid sender roles or negative indices in coerceExtraction", () => {
+  it("rejects invalid sender roles or negative indices, and tolerates empty text or omitted index in coerceExtraction", () => {
     expect(
       coerceExtraction({
         conversationTitle: "ok",
@@ -247,8 +247,14 @@ describe("vision chat extractor", () => {
     expect(
       coerceExtraction({
         conversationTitle: "ok",
-        messages: [{ positionIndex: 0, senderRole: "peer", text: "   " }],
+        messages: [
+          { positionIndex: 0, senderRole: "peer", text: "   " },
+          { senderRole: "peer", text: "hello" },
+        ],
       }),
-    ).toBeNull();
+    ).toStrictEqual({
+      conversationTitle: "ok",
+      messages: [{ positionIndex: 1, senderRole: "peer", text: "hello" }],
+    });
   });
 });

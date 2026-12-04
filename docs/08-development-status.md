@@ -81,11 +81,10 @@
   `WM_GETOBJECT(OBJID_CLIENT)=0`，窗口未注册 UIA 提供程序；开启
   讲述人后仍无变化。当前更像账号级限制，而非版本不足。按 ADR-011 未采用写
   `Weixin.dll` 内存的热激活方案。20 轮接收实机未执行，不能用模拟结果替代。
-- **验证**：`npm run check:python` PASSED，**319 passed / 2 skipped**，覆盖率
-  **92.48%**，`mypy src tests` 0 错误；真实 Windows 业务窗口/微信接收/20 轮闭环
-  **NOT_EXECUTED**。
+- **验证**：`npm run check:python` PASSED，**341 passed / 2 skipped**，覆盖率
+  **91.05%**，`mypy src tests` 0 错误（注：UIA 微信接收 20 轮因上述空壳限制仍 BLOCKED，但下文视觉兜底接收链路已取得实机 20/20 通过证据）；真实 Windows 业务窗口与购物站点闭环仍 **NOT_EXECUTED**。
 
-## 微信视觉接收链路（2026-12-04，代码与跨进程模拟集成完成；实机 NOT_EXECUTED）
+## 微信视觉接收链路（2026-12-04，已通过自适应布局与真实微信 4.x 20/20 实机验收）
 
 针对微信 4.2.x 关闭 UIA 提供程序（`WM_GETOBJECT=0`）导致的接收阻塞，在不触碰跨进程读写内存或破解本地库红线的前提下，落地“窗口截图 + AI 视觉识别”兜底接收链路（模型调用保留在 Control Server，Python Agent 仅负责受限截图与帧差门控，符合 ADR-010 D2/D3/D9）：
 
@@ -93,32 +92,44 @@
   （`OpenAiVisionChatExtractor` / `UnavailableVisionChatExtractor`）与
   `POST /api/v1/vision/chat-extract`（同步更新 `contracts/openapi.yaml`）；使用内置 `fetch`
   对接 OpenAI 兼容多模态接口（优先 `VISION_API_BASE`/`VISION_API_KEY`/`VISION_MODEL`，
-  回落 `LLM_*`），默认失败关闭为 `503 VISION_NOT_CONFIGURED`；输出严格校验并区分左侧
-  `peer` 来信气泡与右侧 `self` 已发气泡，气泡内容按不可信数据处理且不写入服务端日志。
-- **Python 窗口截图与帧差门控接收源**：`windows_backend.py` 新增内存 PNG 截图
-  `capture_window_png`（不落盘明文聊天截图）；新增 `wechat_visual_source.py`
+  回落 `LLM_*`），默认失败关闭为 `503 VISION_NOT_CONFIGURED`，默认超时 `45,000 ms`；输出严格校验并区分左侧
+  `peer` 来信气泡与右侧 `self` 已发气泡，显式忽略底部输入框/工具栏，气泡内容按不可信数据处理且不写入服务端日志。
+- **Python 自适应窗口截图与帧差门控接收源**：`windows_backend.py` 新增内存 PNG 截图
+  `capture_window_png` 与 `_capture_window_image`（针对最小化窗口明确报 `TARGET_WINDOW_MINIMIZED`，UIA 矩形异常时回退 Win32 `GetWindowRect` + `ImageGrab.grab`）；新增 `wechat_visual_source.py`
   （`WeChatVisualMessageSource`、`PillowImageProcessor`、`ControlServerVisualExtractor`）：
-  按窗口相对归一化比例裁剪消息区与标题区、黑屏/纯色失败关闭为 `CAPTURE_IMAGE_BLANK`、
-  32×32 灰度像素差门控跳过未变化画面、强校验只接入环回 `CONTROL_SERVER_HTTP_URL`、
+  `detect_chat_layout` 每帧扫描微信真实竖/横分隔线与面板跃变自动确定消息区和标题区（适配任意窗口尺寸、手动拖窄/拖宽分栏、暗/亮主题以及独立单聊弹窗，仍支持 `AGENT_WECHAT_VISUAL_MESSAGE_REGION` 显式覆盖）、黑屏/纯色失败关闭为 `CAPTURE_IMAGE_BLANK`、
+  32×32 灰度像素差门控跳过未变化画面且在窗口缩放移位时自动重置门控、强校验只接入环回 `CONTROL_SERVER_HTTP_URL`、
   过滤 `self` 气泡后复用 `WeChatMessagePump` 去重与 HMAC 编码上送；由
   `AGENT_WECHAT_INGRESS_MODE=visual` 显式开启（默认仍为 `uia`）。
 - **只读预检与 20 轮视觉接收 Spike**：新增 `wechat_visual_receive_spike.py`
-  （`npm run test:spike:m0:wechat-visual-inspect` 只输出尺寸与非黑像素比例、不保存图片；
-  `npm run test:spike:m0:wechat-visual-receive` 半自动 20 轮验证）。
+  （`npm run test:spike:m0:wechat-visual-inspect` 只输出尺寸、`layoutMode`/`messageRegion` 与非黑像素比例、不保存图片；
+  `npm run test:spike:m0:wechat-visual-receive` 半自动 20 轮验证，支持瞬态视觉错误重试与默认关闭的控制台级 `WECHAT_VISUAL_SPIKE_TRACE=1`）。
 - **顺带修复**：`eslint.config.mjs` 的 `ignores` 补齐 `**/data/**`，防止本地运行生成的
   gitignored `data/browser-profile/` 触发 ESLint 误报。
-- **实机验证状态**：`Weixin.exe` 当前无可见聊天窗口（实机 `window_count=0`）且本机未配置
-  实测 `VISION_API_BASE`/`LLM_API_BASE`，因此真实微信窗口截图预检与 20 轮视觉接收 Spike
-  均保持 **NOT_EXECUTED**；上述能力目前仅由单测、合成 PNG 夹具与跨进程集成测试验证。
+- **实机验证通过（真实 Windows 11 + 微信 4.x + 腾讯云 Token Plan `hy4-flash`）**：
+  - **预检**：`apps/desktop-agent-python/data/artifacts/desktop-agent/reports/wechat-visual-inspect-20261204-090034004101.json`（`1298×1537`、`layoutMode: "auto_dividers"`、`messageRegion: [0.3606, 0.0755, 0.99, 0.8484]`、`usable: true`、`nonBlackRatio: 1.0`）。
+  - **2 轮试跑**：`wechat-visual-receive-spike-20261204-091157157993.json`（`2/2` 通过，`error_counts: {}`）。
+  - **正式 20 轮验收**：`apps/desktop-agent-python/data/artifacts/desktop-agent/reports/wechat-visual-receive-spike-20261204-092416782515.json`（**`20/20`（100%）通过**、`reply_mode: "none"`、`error_counts: {}`、全部 20 轮去重拦截命中 `dedupe_suppressed: true`，报告不含明文会话名与聊天正文）。联合“视觉接收 → Control Server → UIA 自动回复”的完整端到端实机演练待下一阶段执行。
+
+## 腾讯云 Token Plan API 接入与实时模型冒烟（2026-12-04）
+
+- **已验证外部端点与模型**：
+  - 腾讯云 Token Plan 密钥（`sk-tp-...`）对应端点为 `https://tokenhub.tencentmaas.com/plan/v3`（标准 `/v1` 会返回 `401002`）；其中 **`hy4-flash`** 实测同时支持文本结构化决策与多模态图片提取（`200 OK`）。
+  - 标准 TokenHub Key 对应端点为 `https://tokenhub.tencentmaas.com/v1`，其中 `hy4-flash`、`kimi-k3`、`hy-vision-2.0-instruct` 均支持图片视觉提取。
+  - 若宿主机开启 `NODE_USE_ENV_PROXY=1` 与 `HTTPS_PROXY`，需将 `tokenhub.tencentmaas.com` 加入 `NO_PROXY`，否则 Node `fetch` / Python `urllib` 会在 TLS 握手阶段断开。
+- **自动 `.env` 加载与隔离**：`apps/control-server/src/server.ts` 启动时通过 Node 24 内置 `process.loadEnvFile` 自动读取仓库根目录 gitignored `.env`（可用 `HOS_DISABLE_DOTENV=1` 禁用，跨进程集成测试默认禁用以保持隔离）；新增模板 [`.env.example`](../.env.example)。
+- **真实模型实时冒烟通过（合成测试输入，非真实站点；真实微信视觉接收已另见上节 20/20 通过）**：
+  - `OpenAiLlmDecisionAdapter` 经真实 Token Plan `hy4-flash`（2,806 ms）返回结构化 `MOUSE_CLICK` 提议并通过五重 `validateProposal` 校验。
+  - 真实 Control Server 进程自动加载 `.env` 后，Python `ControlServerVisualExtractor` 对合成中文聊天气泡截图调用 `/api/v1/vision/chat-extract`，经真实 `hy4-flash` 准确区分左侧 `peer` 与右侧 `self` 气泡。真实购物站点决策闭环仍未执行。
 
 ## 当前结论
 
 - 当前阶段：**M5 答辩准备的跨平台可开发部分完成（管理台补全、统计、离线夹具、
   交付文档），pywinauto Desktop Agent 迁移分支已合并进 main、代码层完成并通过 Windows
   质量门与 CI；M0 记事本基础操作已取得 20 轮 20/20 实机证据、鼠标动作已取得 20 轮 19/20
-  实机证据；微信发送与已发送消息读回已取得 20 轮 20/20 实机证据（微信 4.x），微信接收
-  仍未验证；早期"4.1.15.13 只暴露 Qt 无障碍空壳"的结论需按 11-17 的 4.x 证据复核
-  （ADR-011 待修订）；AI 页面真实 20 轮与购物站点仍未验证**。
+  实机证据；微信 4.x 发送与已发送消息读回已取得 20 轮 20/20 实机证据，微信 4.x 视觉兜底接收
+  已取得 20 轮 20/20 实机证据（`reply_mode=none`）；UIA 微信接收仍受 `WM_GETOBJECT=0` 阻塞，
+  “视觉接收+自动回复”全链路联合演练、AI 页面真实 20 轮与 M3 真实购物站点仍未验证**。
 - 当前可运行能力：Control Server、SQLite、Agent WebSocket 与 Python Desktop Agent
   占位进程可联合运行；Fake AI、商品和聊天适配器可完成消息到回复的模拟闭环；Vue
   管理台提供任务监控、执行节点、统计看板三视图，可取消、可手动恢复中断/失败
@@ -160,10 +171,7 @@
 - 当前统计与演示能力：成功率/耗时分位/错误分布报表端点与看板（含夹具声明）；
   断网可用的离线测试夹具页（六场景，明确标注“测试夹具”）；安装手册、用户手册、
   设计说明和答辩演示脚本齐备。
-- 当前不可运行能力：真实微信**接收**与双端闭环、真实 AI 页面 20 轮问答和商品搜索。微信发送
-  与已发送消息读回已于 2026-11-17 取得 20/20 实机证据（文件传输助手），但“他人发来消息
-  → 读取 → 去重 → 回复”的完整接收链路尚未验证；Windows 基础输入/剪贴板/截图已在记事本
-  取得 20/20、鼠标 19/20 实机证据。
+- 当前不可运行能力：端到端真实“微信视觉接收→任务执行→微信回复”联合演练、真实 AI 页面 20 轮问答与 M3 真实购物站点商品搜索。微信发送与已发送消息读回已于 2026-11-17 取得 20/20 实机证据（文件传输助手），微信视觉兜底接收已于 2026-12-04 取得 20/20 实机证据（`reply_mode="none"`）；Windows 基础输入/剪贴板/截图已在记事本取得 20/20、鼠标 19/20 实机证据。
 - 当前验收范围：Node/Python 单元与契约测试、临时 SQLite、跨进程注册、心跳、服务
   重启重连、紧急停止，以及 M1 两小时持续连接（7,200,000 ms，2026-11-30 PASSED）；
   M2/M3 策略、去重、固定工作流、失败/取消和各 20 次

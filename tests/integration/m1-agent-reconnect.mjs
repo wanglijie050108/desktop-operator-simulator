@@ -126,6 +126,7 @@ const baseUrl = `http://127.0.0.1:${port}`;
 const serverEnvironment = {
   AGENT_HEARTBEAT_INTERVAL_MS: "1000",
   DATABASE_PATH: databasePath,
+  HOS_DISABLE_DOTENV: "1",
   SERVER_HOST: "127.0.0.1",
   SERVER_PORT: String(port),
 };

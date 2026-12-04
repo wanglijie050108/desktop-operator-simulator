@@ -14,6 +14,8 @@
 
 当前记录：
 
+- `2026-12-04-wechat-visual-receive-live-20-of-20.md`：微信视觉接收实机适配与正式 **20/20** 验收通过——实现无固定比例的窗口分隔线自动检测（`detect_chat_layout`）、最小化/空矩形截图保护与 Win32 回退、Token Plan `hy4-flash` 超时/提示词加固，并在真实微信 4.x 单聊窗口取得预检 `auto_dividers`、2/2 试跑及 **20/20（100%）** 实机验收证据（`reply_mode=none`）。
+- `2026-12-04-token-plan-api-integration.md`：核对腾讯云 Token Plan（`/plan/v3` + `hy4-flash`）、更新用户级 `NO_PROXY`、为 Control Server 增加 `.env` 自动加载与 `.env.example` 并完成真实 API 实时冒烟。
 - `2026-12-04-visual-wechat-receive.md`：落地微信/聊天窗口截图 + 多模态视觉接收链路（Control Server 视觉提取端点、Python 帧差门控视觉源、只读预检与 20 轮 Spike、跨进程集成测试）并修复 ESLint 忽略 `data/`；真实窗口实测 NOT_EXECUTED。
 - `2026-12-01-progress-report-consolidation.md`：把根目录四份报告/方案合并为 `docs/15-progress-report.md`，原文归档到 `docs/records/`；同步 `docs/08` 的 4.2.1.11 UIA 取证与测试数，补 README/changelog 索引。
 - `2026-11-30-ai-page-playwright-adapter.md`：AI 页面 Playwright 驱动、Adapter、配置、启动装配与单测；真实单轮通过，真实 20 轮因登录/验证码 BLOCKED，本地夹具 20/20。

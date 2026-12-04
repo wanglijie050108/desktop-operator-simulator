@@ -14,10 +14,10 @@ from uuid import UUID
 from .policy import ALL_DESKTOP_ACTIONS, AgentCommandPolicy
 from .protocol import AgentCapability
 from .wechat_visual_source import (
-    DEFAULT_MESSAGE_REGION,
     DEFAULT_TITLE_REGION,
     NormalizedRegion,
     parse_normalized_region,
+    parse_optional_message_region,
     validate_loopback_http_url,
 )
 from .windows_executor import DisplayProfile
@@ -100,7 +100,7 @@ class AgentOptions:
     wechat_process_name: str = "Weixin.exe"
     control_server_http_url: str = DEFAULT_SERVER_HTTP_URL
     wechat_visual_expected_conversation: str | None = None
-    wechat_visual_message_region: NormalizedRegion = DEFAULT_MESSAGE_REGION
+    wechat_visual_message_region: NormalizedRegion | None = None
     wechat_visual_title_region: NormalizedRegion | None = DEFAULT_TITLE_REGION
     identity_key: bytes = b""
     artifact_directory: Path = DEFAULT_ARTIFACT_DIRECTORY
@@ -196,11 +196,8 @@ class AgentOptions:
             if raw_visual_conversation and raw_visual_conversation.strip()
             else None
         )
-        raw_message_region = values.get("AGENT_WECHAT_VISUAL_MESSAGE_REGION")
-        wechat_visual_message_region = (
-            parse_normalized_region(raw_message_region)
-            if raw_message_region and raw_message_region.strip()
-            else DEFAULT_MESSAGE_REGION
+        wechat_visual_message_region = parse_optional_message_region(
+            values.get("AGENT_WECHAT_VISUAL_MESSAGE_REGION")
         )
         raw_title_region = values.get("AGENT_WECHAT_VISUAL_TITLE_REGION")
         wechat_visual_title_region = (

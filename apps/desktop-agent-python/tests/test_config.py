@@ -216,6 +216,10 @@ def test_default_wechat_process_targets_wechat_4x() -> None:
     assert options.wechat_process_name == "Weixin.exe"
     assert options.wechat_ingress_mode == "uia"
     assert options.control_server_http_url == "http://127.0.0.1:7070"
+    assert options.wechat_visual_message_region is None
+
+    auto_options = AgentOptions.from_environment({"AGENT_WECHAT_VISUAL_MESSAGE_REGION": "auto"})
+    assert auto_options.wechat_visual_message_region is None
 
 
 def test_visual_wechat_ingress_options_parse_and_reject_non_loopback() -> None:

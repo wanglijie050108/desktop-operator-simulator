@@ -37,7 +37,6 @@ from .wechat_ingress import (
     WeChatMessageSource,
 )
 from .wechat_visual_source import (
-    DEFAULT_MESSAGE_REGION,
     DEFAULT_TITLE_REGION,
     ChatWindowCaptureBackend,
     ControlServerVisualExtractor,
@@ -46,6 +45,7 @@ from .wechat_visual_source import (
     PillowImageProcessor,
     WeChatVisualMessageSource,
     parse_normalized_region,
+    parse_optional_message_region,
     validate_loopback_http_url,
 )
 from .windows_executor import DesktopActionFailure, WindowTarget, normalize_process_name
@@ -79,6 +79,8 @@ class VisualInspectReport:
     captured_at: str
     target_process: str
     window_handle: int
+    layout_mode: str
+    message_region: tuple[float, float, float, float]
     window_stats: ImageFrameStats
     message_crop_stats: ImageFrameStats
     environment: dict[str, str | int]
@@ -92,7 +94,7 @@ class WeChatVisualReceiveSpikeOptions:
     process_name: str
     expected_conversation: str
     control_server_http_url: str
-    message_region: NormalizedRegion
+    message_region: NormalizedRegion | None
     title_region: NormalizedRegion | None
     reply_mode: Literal["uia", "none"]
     confirmed: bool
@@ -100,6 +102,7 @@ class WeChatVisualReceiveSpikeOptions:
     artifact_directory: Path
     identity_key: bytes
     receive_timeout: float
+    trace: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,7 +143,7 @@ def run_visual_inspect(
     *,
     process_name: str = "Weixin.exe",
     title_contains: str | None = None,
-    message_region: NormalizedRegion = DEFAULT_MESSAGE_REGION,
+    message_region: NormalizedRegion | None = None,
     processor: PillowImageProcessor | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> VisualInspectReport:
@@ -151,12 +154,27 @@ def run_visual_inspect(
     target = backend.find_window(normalized, title_contains)
     window_png = backend.capture_window_png(target)
     window_stats = proc.inspect_png(window_png)
-    crop_png = proc.crop_and_resize(window_png, message_region)
+    layout_mode: str
+    if message_region is None:
+        layout = proc.detect_chat_layout(window_png)
+        active_region = layout.message_region
+        layout_mode = layout.detection_mode
+    else:
+        active_region = message_region
+        layout_mode = "override"
+    crop_png = proc.crop_and_resize(window_png, active_region)
     crop_stats = proc.inspect_png(crop_png)
     return VisualInspectReport(
         captured_at=_utc_text(now()),
         target_process=normalized,
         window_handle=target.handle,
+        layout_mode=layout_mode,
+        message_region=(
+            active_region.left,
+            active_region.top,
+            active_region.right,
+            active_region.bottom,
+        ),
         window_stats=window_stats,
         message_crop_stats=crop_stats,
         environment=environment,
@@ -180,12 +198,7 @@ def load_wechat_visual_receive_spike_options(
         values.get("CONTROL_SERVER_HTTP_URL", DEFAULT_SERVER_HTTP_URL)
     )
 
-    raw_message_region = values.get("AGENT_WECHAT_VISUAL_MESSAGE_REGION")
-    message_region = (
-        parse_normalized_region(raw_message_region)
-        if raw_message_region and raw_message_region.strip()
-        else DEFAULT_MESSAGE_REGION
-    )
+    message_region = parse_optional_message_region(values.get("AGENT_WECHAT_VISUAL_MESSAGE_REGION"))
     raw_title_region = values.get("AGENT_WECHAT_VISUAL_TITLE_REGION")
     title_region = (
         None
@@ -244,6 +257,7 @@ def load_wechat_visual_receive_spike_options(
         artifact_directory=Path(artifact_text),
         identity_key=identity_key,
         receive_timeout=receive_timeout,
+        trace=(values.get("WECHAT_VISUAL_SPIKE_TRACE") or "").strip() == "1",
     )
 
 
@@ -306,6 +320,7 @@ async def run_wechat_visual_receive_spike(
                 probe_text,
                 options.receive_timeout,
                 poll_interval,
+                trace=options.trace,
             )
             received_matches = len(matched)
             if not matched:
@@ -363,18 +378,62 @@ async def run_wechat_visual_receive_spike(
     return _build_report(started_at, now(), options, environment, tuple(runs), None)
 
 
+_TRANSIENT_VISUAL_ERRORS = frozenset(
+    {"VISION_UNAVAILABLE", "VISION_EXTRACTION_INVALID", "CAPTURE_IMAGE_BLANK"}
+)
+
+
+def _normalize_for_match(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text).replace("【", "[").replace("】", "]")
+    return re.sub(r"\s+", "", normalized)
+
+
 async def _wait_for_probe(
     source: WeChatMessageSource,
     probe_text: str,
     timeout: float,
     poll_interval: float,
+    *,
+    trace: bool = False,
 ) -> list[VisibleChatMessage]:
+    expected = _normalize_for_match(probe_text)
     deadline = asyncio.get_running_loop().time() + timeout
+    last_printed_region: NormalizedRegion | None = None
     while True:
-        messages = list(await source.poll())
-        matched = [message for message in messages if probe_text in message.content]
+        try:
+            messages = list(await source.poll())
+        except DesktopActionFailure as error:
+            if error.code not in _TRANSIENT_VISUAL_ERRORS:
+                raise
+            print(
+                f"[visual-poll] transient error {error.code}, retrying...",
+                file=sys.stderr,
+                flush=True,
+            )
+            messages = []
+        if trace:
+            region = getattr(source, "last_message_region", None)
+            if isinstance(region, NormalizedRegion) and region != last_printed_region:
+                layout = getattr(source, "last_layout", None)
+                mode = getattr(layout, "detection_mode", "override")
+                print(
+                    f"[visual-layout] mode={mode} "
+                    f"region={region.left},{region.top},{region.right},{region.bottom}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                last_printed_region = region
+        matched = [
+            message for message in messages if expected in _normalize_for_match(message.content)
+        ]
         if matched:
             return matched
+        if trace and messages:
+            print(
+                f"[visual-poll] peer={len(messages)} latest={messages[-1].content[:80]!r}",
+                file=sys.stderr,
+                flush=True,
+            )
         if asyncio.get_running_loop().time() >= deadline:
             return []
         await asyncio.sleep(poll_interval)
@@ -483,11 +542,8 @@ def inspect_main() -> int:
         return 2
     process_name = os.environ.get("WECHAT_PROCESS_NAME", "Weixin.exe")
     title_contains = os.environ.get("WECHAT_WINDOW_TITLE_CONTAINS")
-    raw_region = os.environ.get("AGENT_WECHAT_VISUAL_MESSAGE_REGION")
-    message_region = (
-        parse_normalized_region(raw_region)
-        if raw_region and raw_region.strip()
-        else DEFAULT_MESSAGE_REGION
+    message_region = parse_optional_message_region(
+        os.environ.get("AGENT_WECHAT_VISUAL_MESSAGE_REGION")
     )
     artifact_dir = Path(os.environ.get("AGENT_ARTIFACT_DIR", str(DEFAULT_ARTIFACT_DIRECTORY)))
 
@@ -510,6 +566,8 @@ def inspect_main() -> int:
             {
                 "usable": report.window_stats.usable and report.message_crop_stats.usable,
                 "windowSize": [report.window_stats.width, report.window_stats.height],
+                "layoutMode": report.layout_mode,
+                "messageRegion": list(report.message_region),
                 "nonBlackRatio": report.message_crop_stats.non_black_ratio,
                 "report": str(destination),
             },

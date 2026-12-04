@@ -93,11 +93,23 @@ def test_visual_inspect_reports_usable_and_black_windows(tmp_path: Path) -> None
     good = run_visual_inspect(good_backend, clock=lambda: datetime(2026, 12, 4, 6, 0, tzinfo=UTC))
     assert good.window_stats.usable is True
     assert good.message_crop_stats.usable is True
+    assert good.layout_mode in {"auto_partial", "auto_dividers"}
+    assert len(good.message_region) == 4
 
     path = write_inspect_report(good, tmp_path)
     assert path.exists()
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["window_stats"]["width"] == 900
+    assert data["layout_mode"] == good.layout_mode
+
+    from desktop_agent.wechat_visual_source import NormalizedRegion
+
+    override = run_visual_inspect(
+        good_backend,
+        message_region=NormalizedRegion(0.25, 0.10, 0.95, 0.80),
+    )
+    assert override.layout_mode == "override"
+    assert override.message_region == (0.25, 0.10, 0.95, 0.80)
 
     bad_backend = FakeVisualSpikeBackend(_render_test_chat_png(black_screen=True))
     bad = run_visual_inspect(bad_backend)
@@ -115,6 +127,12 @@ def test_load_visual_receive_spike_options_validates_inputs() -> None:
     opts = load_wechat_visual_receive_spike_options(base_env)
     assert opts.confirmed is True
     assert opts.reply_mode == "none"
+    assert opts.message_region is None
+
+    auto_opts = load_wechat_visual_receive_spike_options(
+        {**base_env, "AGENT_WECHAT_VISUAL_MESSAGE_REGION": "auto"}
+    )
+    assert auto_opts.message_region is None
 
     with pytest.raises(ValueError, match="WECHAT_VISUAL_REPLY_MODE"):
         load_wechat_visual_receive_spike_options({**base_env, "WECHAT_VISUAL_REPLY_MODE": "mouse"})
@@ -204,3 +222,111 @@ async def test_visual_receive_spike_requires_confirmation_and_supports_receive_o
     assert report.passed is True
     assert report.success_count == 2
     assert all(run.reply_sent is False for run in report.runs)
+
+
+@pytest.mark.asyncio
+async def test_visual_receive_spike_tolerates_ocr_whitespace_and_transient_errors() -> None:
+    class FlakyOcrSource:
+        def __init__(self) -> None:
+            self._probe = ""
+            self._calls = 0
+
+        def emit_probe(self, probe: str) -> None:
+            self._probe = probe
+            self._calls = 0
+
+        async def poll(self) -> list[VisibleChatMessage]:
+            self._calls += 1
+            if self._calls == 1:
+                raise DesktopActionFailure("VISION_EXTRACTION_INVALID")
+            if self._calls == 2:
+                raise DesktopActionFailure("VISION_UNAVAILABLE")
+            spaced = self._probe.replace("】", "】 ")
+            return [
+                VisibleChatMessage(
+                    conversation_label="测试",
+                    sender_label="测试",
+                    content=spaced,
+                    observed_at=datetime(2026, 12, 4, 6, 0, tzinfo=UTC),
+                    visible_index=0,
+                )
+            ]
+
+    backend = FakeVisualSpikeBackend()
+    source = FlakyOcrSource()
+    options = load_wechat_visual_receive_spike_options(
+        {
+            "WECHAT_EXPECTED_CONVERSATION": "测试",
+            "AGENT_IDENTITY_KEY": "ab" * 32,
+            "WECHAT_SPIKE_CONFIRM": "1",
+            "WECHAT_RECV_SPIKE_ITERATIONS": "1",
+            "WECHAT_VISUAL_REPLY_MODE": "none",
+        }
+    )
+
+    report = await run_wechat_visual_receive_spike(
+        backend,
+        source,
+        options,
+        prompt=lambda _i, probe: source.emit_probe(probe),
+        poll_interval=0.001,
+    )
+
+    assert report.passed is True
+    assert report.success_count == 1
+    assert report.runs[0].error_code is None
+
+
+@pytest.mark.asyncio
+async def test_visual_receive_spike_trace_logs_to_stderr_only(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    class UnmatchedThenMatchedSource:
+        def __init__(self) -> None:
+            self._probe = ""
+            self._calls = 0
+
+        def emit_probe(self, probe: str) -> None:
+            self._probe = probe
+            self._calls = 0
+
+        async def poll(self) -> list[VisibleChatMessage]:
+            self._calls += 1
+            text = "UNMATCHED_TRACE_TEXT" if self._calls == 1 else self._probe
+            return [
+                VisibleChatMessage(
+                    conversation_label="测试",
+                    sender_label="测试",
+                    content=text,
+                    observed_at=datetime(2026, 12, 4, 6, 0, tzinfo=UTC),
+                    visible_index=0,
+                )
+            ]
+
+    options = load_wechat_visual_receive_spike_options(
+        {
+            "WECHAT_EXPECTED_CONVERSATION": "测试",
+            "AGENT_IDENTITY_KEY": "ab" * 32,
+            "WECHAT_SPIKE_CONFIRM": "1",
+            "WECHAT_RECV_SPIKE_ITERATIONS": "1",
+            "WECHAT_VISUAL_REPLY_MODE": "none",
+            "WECHAT_VISUAL_SPIKE_TRACE": "1",
+            "AGENT_ARTIFACT_DIR": str(tmp_path),
+        }
+    )
+    assert options.trace is True
+
+    source = UnmatchedThenMatchedSource()
+    report = await run_wechat_visual_receive_spike(
+        FakeVisualSpikeBackend(),
+        source,
+        options,
+        prompt=lambda _i, probe: source.emit_probe(probe),
+        poll_interval=0.001,
+    )
+    assert report.passed is True
+    captured = capsys.readouterr()
+    assert "UNMATCHED_TRACE_TEXT" in captured.err
+    report_path = write_report(report, tmp_path)
+    assert "UNMATCHED_TRACE_TEXT" not in report_path.read_text(encoding="utf-8")

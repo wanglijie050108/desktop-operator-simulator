@@ -45,7 +45,7 @@ export interface VisionChatConfig {
 }
 
 const DEFAULT_MODEL = "gpt-4o-mini";
-const DEFAULT_TIMEOUT_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 45_000;
 const MAXIMUM_MESSAGES = 50;
 const MAXIMUM_TEXT_LENGTH = 4_000;
 const MAXIMUM_TITLE_LENGTH = 200;
@@ -59,6 +59,8 @@ const SYSTEM_PROMPT = [
   '- "peer": incoming message bubbles aligned on the LEFT side (usually white or light gray).',
   '- "self": outgoing message bubbles aligned on the RIGHT side (usually green or accent blue).',
   "Ignore centered timestamps, date dividers (e.g. 14:20, 昨天), unread badges, and system notices.",
+  "Ignore any message input box, draft text, send button, or toolbar icons at the bottom of the screenshot.",
+  "Transcribe text verbatim without inserting extra spaces.",
   'Return strictly a JSON object: {"conversationTitle": string | null, "messages": [{"senderRole": "peer" | "self", "text": string, "positionIndex": integer}]}.',
   "If no clear message bubbles are visible, return an empty messages array.",
 ].join("\n");
@@ -269,7 +271,9 @@ export function coerceExtraction(
   }
 
   const messages: ExtractedVisualChatMessage[] = [];
-  for (const item of record.messages) {
+  const rawMessages = record.messages as unknown[];
+  for (let index = 0; index < rawMessages.length; index += 1) {
+    const item = rawMessages[index];
     if (typeof item !== "object" || item === null || Array.isArray(item)) {
       return null;
     }
@@ -281,18 +285,25 @@ export function coerceExtraction(
       return null;
     }
     const trimmedText = msg.text.trim();
-    if (trimmedText.length === 0 || trimmedText.length > MAXIMUM_TEXT_LENGTH) {
+    if (trimmedText.length === 0) {
+      continue;
+    }
+    if (trimmedText.length > MAXIMUM_TEXT_LENGTH) {
       return null;
     }
-    if (
-      typeof msg.positionIndex !== "number" ||
-      !Number.isInteger(msg.positionIndex) ||
-      msg.positionIndex < 0
-    ) {
-      return null;
+    let positionIndex = index;
+    if (msg.positionIndex !== undefined) {
+      if (
+        typeof msg.positionIndex !== "number" ||
+        !Number.isInteger(msg.positionIndex) ||
+        msg.positionIndex < 0
+      ) {
+        return null;
+      }
+      positionIndex = msg.positionIndex;
     }
     messages.push({
-      positionIndex: msg.positionIndex,
+      positionIndex,
       senderRole: msg.senderRole,
       text: trimmedText,
     });

@@ -309,12 +309,40 @@ class PywinautoWindowsBackend:
     def send_keys(self, keys: str) -> None:
         self._keyboard.send_keys(keys, pause=0.05, vk_packet=False)
 
+    def _capture_window_image(self, target: WindowTarget) -> Any:
+        image = self._window(target).capture_as_image()
+        if image is not None:
+            return image
+
+        is_iconic = getattr(self._win32gui, "IsIconic", None)
+        if callable(is_iconic) and bool(is_iconic(target.handle)):
+            raise DesktopActionFailure("TARGET_WINDOW_MINIMIZED")
+
+        get_window_rect = getattr(self._win32gui, "GetWindowRect", None)
+        if callable(get_window_rect):
+            left, top, right, bottom = get_window_rect(target.handle)
+            left_px = int(left)
+            top_px = int(top)
+            right_px = int(right)
+            bottom_px = int(bottom)
+            if right_px > left_px and bottom_px > top_px and left_px > -30_000 and top_px > -30_000:
+                from PIL import ImageGrab
+
+                grabbed = ImageGrab.grab(
+                    bbox=(left_px, top_px, right_px, bottom_px),
+                    all_screens=True,
+                )
+                if grabbed is not None:
+                    return grabbed
+
+        raise DesktopActionFailure("CAPTURE_IMAGE_BLANK")
+
     def capture_window(self, target: WindowTarget, destination: Path) -> None:
-        self._window(target).capture_as_image().save(str(destination), format="PNG")
+        self._capture_window_image(target).save(str(destination), format="PNG")
 
     def capture_window_png(self, target: WindowTarget) -> bytes:
         buffer = io.BytesIO()
-        self._window(target).capture_as_image().save(buffer, format="PNG")
+        self._capture_window_image(target).save(buffer, format="PNG")
         return buffer.getvalue()
 
     def read_document_text(self, target: WindowTarget) -> str:

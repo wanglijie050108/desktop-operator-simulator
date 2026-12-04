@@ -18,6 +18,7 @@ from desktop_agent.wechat_ingress import (
     WeChatMessagePump,
 )
 from desktop_agent.wechat_visual_source import (
+    DEFAULT_MESSAGE_REGION,
     ControlServerVisualExtractor,
     ExtractedVisualMessage,
     NormalizedRegion,
@@ -26,6 +27,7 @@ from desktop_agent.wechat_visual_source import (
     WeChatVisualMessageSource,
     frame_changed,
     parse_normalized_region,
+    parse_optional_message_region,
     parse_visual_extraction_json,
     validate_loopback_http_url,
 )
@@ -141,8 +143,9 @@ def test_pillow_processor_inspects_crops_and_detects_frame_changes() -> None:
     assert ok_stats.width == 900
     assert ok_stats.height == 700
 
-    cropped_a = processor.crop_and_resize(frame_a, NormalizedRegion(0.27, 0.08, 0.99, 0.77))
-    cropped_b = processor.crop_and_resize(frame_b, NormalizedRegion(0.27, 0.08, 0.99, 0.77))
+    assert DEFAULT_MESSAGE_REGION.bottom == 0.88
+    cropped_a = processor.crop_and_resize(frame_a, DEFAULT_MESSAGE_REGION)
+    cropped_b = processor.crop_and_resize(frame_b, DEFAULT_MESSAGE_REGION)
     sig_a = processor.compute_frame_signature(cropped_a)
     sig_b = processor.compute_frame_signature(cropped_b)
 
@@ -301,6 +304,205 @@ def test_parse_visual_extraction_json_rejects_malformed_payloads() -> None:
         parse_visual_extraction_json(
             '{"messages":[{"senderRole":"peer","text":"x","positionIndex":-1}]}'
         )
+
+
+def _render_layout_wechat_png(
+    width: int,
+    height: int,
+    *,
+    sidebar_ratio: float | None,
+    header_ratio: float,
+    composer_ratio: float,
+    dark_mode: bool = False,
+    divider_px: int = 1,
+) -> bytes:
+    from PIL import Image, ImageDraw
+
+    if dark_mode:
+        rail_bg = (30, 30, 30)
+        sidebar_bg = (38, 38, 38)
+        chat_bg = (25, 25, 25)
+        header_bg = (25, 25, 25)
+        composer_bg = (30, 30, 30)
+        divider_color = (54, 54, 54)
+        peer_bg = (44, 44, 44)
+        self_bg = (62, 180, 100)
+    else:
+        rail_bg = (46, 46, 46)
+        sidebar_bg = (242, 242, 242)
+        chat_bg = (245, 245, 245)
+        header_bg = (245, 245, 245)
+        composer_bg = (248, 248, 248)
+        divider_color = (224, 224, 224)
+        peer_bg = (255, 255, 255)
+        self_bg = (149, 236, 105)
+
+    img = Image.new("RGB", (width, height), chat_bg)
+    draw = ImageDraw.Draw(img)
+
+    chat_left = 0
+    if sidebar_ratio is not None:
+        rail_w = max(36, round(width * 0.05))
+        chat_left = round(width * sidebar_ratio)
+        draw.rectangle((0, 0, rail_w, height), fill=rail_bg)
+        draw.rectangle((rail_w, 0, chat_left, height), fill=sidebar_bg)
+        draw.rectangle((chat_left, 0, chat_left + divider_px - 1, height), fill=divider_color)
+
+    header_y = round(height * header_ratio)
+    composer_y = round(height * composer_ratio)
+    draw.rectangle((chat_left + divider_px, 0, width, header_y), fill=header_bg)
+    draw.rectangle(
+        (chat_left + divider_px, header_y, width, header_y + divider_px - 1),
+        fill=divider_color,
+    )
+    draw.rectangle((chat_left + divider_px, composer_y, width, height), fill=composer_bg)
+    draw.rectangle(
+        (chat_left + divider_px, composer_y, width, composer_y + divider_px - 1),
+        fill=divider_color,
+    )
+
+    pane_w = width - chat_left
+    msg_h = max(32, composer_y - header_y)
+    draw.rectangle(
+        (
+            chat_left + round(pane_w * 0.06),
+            header_y + round(msg_h * 0.12),
+            chat_left + round(pane_w * 0.56),
+            header_y + round(msg_h * 0.28),
+        ),
+        fill=peer_bg,
+    )
+    draw.rectangle(
+        (
+            chat_left + round(pane_w * 0.44),
+            header_y + round(msg_h * 0.42),
+            chat_left + round(pane_w * 0.90),
+            header_y + round(msg_h * 0.58),
+        ),
+        fill=self_bg,
+    )
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_parse_optional_message_region_supports_auto_and_override() -> None:
+    assert parse_optional_message_region(None) is None
+    assert parse_optional_message_region("  ") is None
+    assert parse_optional_message_region("auto") is None
+    assert parse_optional_message_region("AUTO") is None
+    assert parse_optional_message_region("0.20,0.08,0.98,0.85") == NormalizedRegion(
+        0.20, 0.08, 0.98, 0.85
+    )
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "sidebar_ratio", "header_ratio", "composer_ratio", "dark_mode", "divider"),
+    [
+        (1200, 800, 0.25, 0.08, 0.78, False, 1),
+        (2560, 1520, 0.18, 0.045, 0.87, False, 2),
+        (1000, 900, 0.38, 0.07, 0.62, True, 1),
+    ],
+)
+def test_detect_chat_layout_adapts_across_sizes_splitters_and_themes(
+    width: int,
+    height: int,
+    sidebar_ratio: float,
+    header_ratio: float,
+    composer_ratio: float,
+    dark_mode: bool,
+    divider: int,
+) -> None:
+    processor = PillowImageProcessor()
+    png = _render_layout_wechat_png(
+        width,
+        height,
+        sidebar_ratio=sidebar_ratio,
+        header_ratio=header_ratio,
+        composer_ratio=composer_ratio,
+        dark_mode=dark_mode,
+        divider_px=divider,
+    )
+    layout = processor.detect_chat_layout(png)
+    assert layout.detection_mode == "auto_dividers"
+    assert layout.detected_left is True
+    assert layout.detected_top is True
+    assert layout.detected_bottom is True
+    assert abs(layout.message_region.left - sidebar_ratio) <= 0.02
+    assert abs(layout.message_region.top - header_ratio) <= 0.02
+    assert abs(layout.message_region.bottom - composer_ratio) <= 0.02
+
+
+def test_detect_chat_layout_handles_standalone_window_and_tiny_fallback() -> None:
+    processor = PillowImageProcessor()
+    standalone = _render_layout_wechat_png(
+        640,
+        720,
+        sidebar_ratio=None,
+        header_ratio=0.09,
+        composer_ratio=0.76,
+    )
+    layout = processor.detect_chat_layout(standalone)
+    assert layout.detected_left is False
+    assert layout.detected_top is True
+    assert layout.detected_bottom is True
+    assert layout.message_region.left <= 0.02
+    assert abs(layout.message_region.top - 0.09) <= 0.02
+    assert abs(layout.message_region.bottom - 0.76) <= 0.02
+
+    from PIL import Image
+
+    tiny = Image.new("RGB", (32, 32), (240, 240, 240))
+    tiny_buf = io.BytesIO()
+    tiny.save(tiny_buf, format="PNG")
+    fallback = processor.detect_chat_layout(tiny_buf.getvalue())
+    assert fallback.detection_mode == "fallback"
+    assert fallback.message_region == DEFAULT_MESSAGE_REGION
+
+
+@pytest.mark.asyncio
+async def test_visual_source_readapts_automatically_when_window_resizes() -> None:
+    frame_small = _render_layout_wechat_png(
+        1000,
+        700,
+        sidebar_ratio=0.30,
+        header_ratio=0.09,
+        composer_ratio=0.75,
+    )
+    frame_large = _render_layout_wechat_png(
+        1600,
+        1200,
+        sidebar_ratio=0.20,
+        header_ratio=0.05,
+        composer_ratio=0.87,
+    )
+    backend = FakeVisualBackend([frame_small, frame_large])
+    extractor = FakeVisualExtractor(
+        [
+            VisualChatExtraction(
+                conversation_title="测试好友",
+                messages=(ExtractedVisualMessage("peer", "第一条小窗口消息", 0),),
+            ),
+            VisualChatExtraction(
+                conversation_title="测试好友",
+                messages=(ExtractedVisualMessage("peer", "第二条大窗口消息", 0),),
+            ),
+        ]
+    )
+    source = WeChatVisualMessageSource(backend, extractor)
+
+    first = await source.poll()
+    assert [m.content for m in first] == ["第一条小窗口消息"]
+    assert source.last_message_region is not None
+    assert abs(source.last_message_region.bottom - 0.75) <= 0.02
+
+    second = await source.poll()
+    assert [m.content for m in second] == ["第二条大窗口消息"]
+    assert source.last_message_region is not None
+    assert abs(source.last_message_region.left - 0.20) <= 0.02
+    assert abs(source.last_message_region.bottom - 0.87) <= 0.02
+    assert extractor.calls == 2
 
 
 @pytest.mark.asyncio
