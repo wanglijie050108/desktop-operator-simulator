@@ -214,3 +214,32 @@ def test_default_wechat_process_targets_wechat_4x() -> None:
     options = AgentOptions.from_environment({})
 
     assert options.wechat_process_name == "Weixin.exe"
+    assert options.wechat_ingress_mode == "uia"
+    assert options.control_server_http_url == "http://127.0.0.1:7070"
+
+
+def test_visual_wechat_ingress_options_parse_and_reject_non_loopback() -> None:
+    options = AgentOptions.from_environment(
+        {
+            "AGENT_WINDOWS_AUTOMATION_ENABLED": "true",
+            "AGENT_ALLOWED_PROCESSES": "Weixin.exe",
+            "AGENT_WECHAT_INGRESS_ENABLED": "true",
+            "AGENT_WECHAT_INGRESS_MODE": "visual",
+            "AGENT_IDENTITY_KEY": "a" * 64,
+            "CONTROL_SERVER_HTTP_URL": "http://localhost:7071/",
+            "AGENT_WECHAT_VISUAL_CONVERSATION": "专用测试好友",
+            "AGENT_WECHAT_VISUAL_MESSAGE_REGION": "0.25,0.10,0.95,0.80",
+            "AGENT_WECHAT_VISUAL_TITLE_REGION": "none",
+        }
+    )
+
+    assert options.wechat_ingress_mode == "visual"
+    assert options.control_server_http_url == "http://localhost:7071"
+    assert options.wechat_visual_expected_conversation == "专用测试好友"
+    assert options.wechat_visual_title_region is None
+
+    with pytest.raises(ValueError, match="AGENT_WECHAT_INGRESS_MODE"):
+        AgentOptions.from_environment({"AGENT_WECHAT_INGRESS_MODE": "ocr"})
+
+    with pytest.raises(ValueError, match="loopback"):
+        AgentOptions.from_environment({"CONTROL_SERVER_HTTP_URL": "http://192.168.1.50:7070"})

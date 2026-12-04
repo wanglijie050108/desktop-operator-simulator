@@ -147,7 +147,28 @@ npm run test:spike:m0:wechat-receive
 ```
 
 注意：微信 4.x 的 UIA 控件树依赖该版本/账号是否暴露无障碍提供程序；当前目标机
-（Weixin 4.2.1.9 / 4.1.12.26）只暴露 Qt 空壳，接收 Spike 会失败关闭，不能视为接收通过。
+（Weixin 4.2.1.9 / 4.1.12.26 / 4.2.1.11）只暴露 Qt 空壳，UIA 接收 Spike 会失败关闭。
+针对无 UIA 窗口的视觉兜底接收链路（窗口相对截图 + 帧差门控 + Control Server 多模态识别）
+提供单独预检与 Spike（需提前打开专用测试单聊窗口并在 Control Server 配置 `VISION_API_BASE`
+或 `LLM_API_BASE`）：
+
+```powershell
+# 1. 只读预检目标窗口截图是否非黑屏（不保存图片或文本）
+npm run test:spike:m0:wechat-visual-inspect
+
+# 2. 20 轮半自动视觉接收 Spike（需先启动 Control Server 并配置 VISION_* / LLM_*）
+$env:WECHAT_EXPECTED_CONVERSATION = "专用测试会话名"
+$env:AGENT_IDENTITY_KEY = "<64 hex chars>"
+$env:WECHAT_SPIKE_CONFIRM = "1"
+$env:WECHAT_VISUAL_REPLY_MODE = "none"   # 若 UIA 输入框可用可用 "uia"
+npm run test:spike:m0:wechat-visual-receive
+```
+
+跨进程视觉接收模拟集成测试（内置本地 Mock Vision 服务与合成聊天截图）：
+
+```bash
+npm run test:integration:m2:visual-wechat
+```
 
 管理台桌面和移动视口检查使用脱敏的本地 AI 与商品 API fixture：
 
@@ -192,6 +213,10 @@ Python Agent 默认使用失败关闭执行器，未配置 Windows 自动化时�
 AI 页面 Adapter 由 `AI_PAGE_URL` 启用，另有 `AI_PAGE_PROFILE_DIR`、
 `AI_PAGE_HEADLESS`、`AI_PAGE_TIMEOUT_MS` 与 `AI_PAGE_ADAPTER_VERSION`；未设置
 `AI_PAGE_URL` 时保持 `ADAPTER_NOT_CONFIGURED` 失败关闭。
+微信视觉接收由 Python 侧 `AGENT_WECHAT_INGRESS_MODE=visual`（可选 `CONTROL_SERVER_HTTP_URL`、
+`AGENT_WECHAT_VISUAL_CONVERSATION`、`AGENT_WECHAT_VISUAL_MESSAGE_REGION`）与 Control Server 侧
+`VISION_API_BASE` / `VISION_API_KEY` / `VISION_MODEL`（未设时回落 `LLM_*`）启用；未配置时
+`POST /api/v1/vision/chat-extract` 保持 `503 VISION_NOT_CONFIGURED` 失败关闭。
 
 ## 架构原则
 

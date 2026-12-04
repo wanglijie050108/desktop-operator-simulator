@@ -33,14 +33,27 @@ def write_log(level: str, message: str) -> None:
 
 def _create_wechat_pump(options: AgentOptions, read_event: asyncio.Event) -> AgentEventPump:
     # Imported lazily because the Windows backend import resolves pywinauto on Windows only.
-    from .wechat_ingress import WeChatMessageEncoder, WeChatMessagePump
+    from .wechat_ingress import WeChatMessageEncoder, WeChatMessagePump, WeChatMessageSource
     from .wechat_source import WeChatUiAMessageSource
+    from .wechat_visual_source import ControlServerVisualExtractor, WeChatVisualMessageSource
     from .windows_backend import PywinautoWindowsBackend
 
     hasher = IdentityHasher(options.identity_key)
     encoder = WeChatMessageEncoder(hasher)
     backend = PywinautoWindowsBackend()
-    source = WeChatUiAMessageSource(backend, process_name=options.wechat_process_name)
+    source: WeChatMessageSource
+    if options.wechat_ingress_mode == "visual":
+        extractor = ControlServerVisualExtractor(options.control_server_http_url)
+        source = WeChatVisualMessageSource(
+            backend,
+            extractor,
+            process_name=options.wechat_process_name,
+            expected_conversation=options.wechat_visual_expected_conversation,
+            message_region=options.wechat_visual_message_region,
+            title_region=options.wechat_visual_title_region,
+        )
+    else:
+        source = WeChatUiAMessageSource(backend, process_name=options.wechat_process_name)
     return WeChatMessagePump(
         source,
         encoder,

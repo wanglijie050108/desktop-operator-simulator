@@ -175,4 +175,18 @@ describe("server configuration", () => {
   ])("rejects invalid AI page configuration", (environment, message) => {
     expect(() => loadServerConfig(environment)).toThrow(message);
   });
+
+  it("includes vision config only when VISION_API_BASE or LLM_API_BASE is present", () => {
+    expect(loadServerConfig({}).vision).toBeUndefined();
+    expect(
+      loadServerConfig({
+        LLM_API_BASE: "https://llm.example/v1",
+        LLM_MODEL: "qwen-vl-plus",
+      }).vision,
+    ).toStrictEqual({
+      apiBase: "https://llm.example/v1",
+      defaultTimeoutMs: 30_000,
+      model: "qwen-vl-plus",
+    });
+  });
 });

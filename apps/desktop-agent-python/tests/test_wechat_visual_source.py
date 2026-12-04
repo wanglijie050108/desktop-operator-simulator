@@ -1,0 +1,343 @@
+"""Tests for screenshot + AI-vision WeChat message ingestion."""
+
+from __future__ import annotations
+
+import io
+import json
+import threading
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+
+import pytest
+
+from desktop_agent.wechat_ingress import (
+    IdentityHasher,
+    MessageDeduplicator,
+    WeChatMessageEncoder,
+    WeChatMessagePump,
+)
+from desktop_agent.wechat_visual_source import (
+    ControlServerVisualExtractor,
+    ExtractedVisualMessage,
+    NormalizedRegion,
+    PillowImageProcessor,
+    VisualChatExtraction,
+    WeChatVisualMessageSource,
+    frame_changed,
+    parse_normalized_region,
+    parse_visual_extraction_json,
+    validate_loopback_http_url,
+)
+from desktop_agent.windows_executor import DesktopActionFailure, WindowTarget
+
+
+def _render_synthetic_wechat_png(
+    *,
+    width: int = 900,
+    height: int = 700,
+    include_second_bubble: bool = False,
+    black_screen: bool = False,
+) -> bytes:
+    from PIL import Image, ImageDraw
+
+    if black_screen:
+        img = Image.new("RGB", (width, height), (0, 0, 0))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    img = Image.new("RGB", (width, height), (245, 245, 245))
+    draw = ImageDraw.Draw(img)
+    # Left sidebar and header bar matching desktop WeChat layout.
+    draw.rectangle((0, 0, round(width * 0.26), height), fill=(230, 230, 230))
+    draw.rectangle((round(width * 0.26), 0, width, round(height * 0.08)), fill=(240, 240, 240))
+    # Left-aligned peer bubble (white) and right-aligned self bubble (green).
+    draw.rectangle((280, 110, 560, 170), fill=(255, 255, 255), outline=(210, 210, 210))
+    draw.rectangle((580, 200, 860, 260), fill=(149, 236, 105))
+    if include_second_bubble:
+        draw.rectangle((280, 290, 620, 360), fill=(255, 255, 255), outline=(40, 40, 40))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+class FakeVisualBackend:
+    def __init__(self, frames: list[bytes], title: str = "微信") -> None:
+        self._frames = list(frames)
+        self._title = title
+        self.calls = 0
+
+    def find_window(self, process_name: str, title_contains: str | None) -> WindowTarget:
+        return WindowTarget(
+            handle=101,
+            process_id=202,
+            process_name=process_name.casefold(),
+            title=self._title,
+        )
+
+    def capture_window_png(self, target: WindowTarget) -> bytes:
+        index = min(self.calls, len(self._frames) - 1)
+        self.calls += 1
+        return self._frames[index]
+
+
+class FakeVisualExtractor:
+    def __init__(self, responses: list[VisualChatExtraction | Exception]) -> None:
+        self._responses = list(responses)
+        self.calls = 0
+        self.last_title_png: bytes | None = None
+
+    async def extract(
+        self,
+        *,
+        message_png: bytes,
+        title_png: bytes | None = None,
+    ) -> VisualChatExtraction:
+        self.calls += 1
+        self.last_title_png = title_png
+        item = self._responses[min(self.calls - 1, len(self._responses) - 1)]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def test_normalized_region_validation_and_pixel_conversion() -> None:
+    region = parse_normalized_region("0.25, 0.10, 0.95, 0.80")
+    assert region.to_pixel_box(1000, 500) == (250, 50, 950, 400)
+
+    with pytest.raises(ValueError, match="four"):
+        parse_normalized_region("0.1,0.2,0.3")
+    with pytest.raises(ValueError, match="numbers"):
+        parse_normalized_region("0.1,bad,0.3,0.4")
+    with pytest.raises(ValueError, match="greater than left"):
+        NormalizedRegion(0.5, 0.1, 0.5, 0.9)
+    with pytest.raises(ValueError, match="between 0.0 and 1.0"):
+        NormalizedRegion(-0.1, 0.1, 0.5, 0.9)
+
+
+def test_loopback_url_validation() -> None:
+    assert validate_loopback_http_url("http://127.0.0.1:7070/") == "http://127.0.0.1:7070"
+    with pytest.raises(ValueError, match="http or https"):
+        validate_loopback_http_url("ws://127.0.0.1:7070")
+    with pytest.raises(ValueError, match="loopback"):
+        validate_loopback_http_url("http://192.168.1.10:7070")
+    with pytest.raises(ValueError, match="credentials"):
+        validate_loopback_http_url("http://user:pass@127.0.0.1:7070")
+
+
+def test_pillow_processor_inspects_crops_and_detects_frame_changes() -> None:
+    processor = PillowImageProcessor()
+    blank = _render_synthetic_wechat_png(black_screen=True)
+    frame_a = _render_synthetic_wechat_png(include_second_bubble=False)
+    frame_b = _render_synthetic_wechat_png(include_second_bubble=True)
+
+    blank_stats = processor.inspect_png(blank)
+    assert blank_stats.usable is False
+    assert blank_stats.non_black_ratio == 0.0
+
+    ok_stats = processor.inspect_png(frame_a)
+    assert ok_stats.usable is True
+    assert ok_stats.width == 900
+    assert ok_stats.height == 700
+
+    cropped_a = processor.crop_and_resize(frame_a, NormalizedRegion(0.27, 0.08, 0.99, 0.77))
+    cropped_b = processor.crop_and_resize(frame_b, NormalizedRegion(0.27, 0.08, 0.99, 0.77))
+    sig_a = processor.compute_frame_signature(cropped_a)
+    sig_b = processor.compute_frame_signature(cropped_b)
+
+    assert frame_changed(None, sig_a) is True
+    assert frame_changed(sig_a, sig_a) is False
+    assert frame_changed(sig_a, sig_b) is True
+
+
+@pytest.mark.asyncio
+async def test_visual_source_skips_unchanged_frames_and_filters_self_bubbles() -> None:
+    frame_a = _render_synthetic_wechat_png(include_second_bubble=False)
+    frame_b = _render_synthetic_wechat_png(include_second_bubble=True)
+    backend = FakeVisualBackend([frame_a, frame_a, frame_b])
+    extractor = FakeVisualExtractor(
+        [
+            VisualChatExtraction(
+                conversation_title="测试好友",
+                messages=(
+                    ExtractedVisualMessage("peer", "#助手 问AI：今天天气", 0),
+                    ExtractedVisualMessage("self", "【HOS-ACK】已发送", 1),
+                    ExtractedVisualMessage("peer", "14:20", 2),
+                    ExtractedVisualMessage("peer", "【HOS-VACK】忽略", 3),
+                ),
+            ),
+            VisualChatExtraction(
+                conversation_title="测试好友",
+                messages=(
+                    ExtractedVisualMessage("peer", "#助手 问AI：今天天气", 0),
+                    ExtractedVisualMessage("peer", "#助手 搜 300 元以内的无线鼠标", 1),
+                ),
+            ),
+        ]
+    )
+    source = WeChatVisualMessageSource(
+        backend,
+        extractor,
+        ignored_content_prefixes=("【HOS-VACK】",),
+        clock=lambda: datetime(2026, 12, 4, 6, 0, tzinfo=UTC),
+    )
+
+    first = await source.poll()
+    assert [msg.content for msg in first] == ["#助手 问AI：今天天气"]
+    assert first[0].conversation_label == "测试好友"
+    assert extractor.calls == 1
+    assert extractor.last_title_png is not None
+
+    # Second poll with identical pixels skips extractor completely.
+    second = await source.poll()
+    assert second == ()
+    assert extractor.calls == 1
+
+    # Third poll with new bubble runs extractor again.
+    third = await source.poll()
+    assert [msg.content for msg in third] == [
+        "#助手 问AI：今天天气",
+        "#助手 搜 300 元以内的无线鼠标",
+    ]
+    assert extractor.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_visual_source_fails_closed_on_blank_frame_and_retries_after_extract_error() -> None:
+    blank = _render_synthetic_wechat_png(black_screen=True)
+    frame_a = _render_synthetic_wechat_png()
+    backend = FakeVisualBackend([blank, frame_a, frame_a])
+    extractor = FakeVisualExtractor(
+        [
+            DesktopActionFailure("VISION_UNAVAILABLE"),
+            VisualChatExtraction(
+                conversation_title="测试好友",
+                messages=(ExtractedVisualMessage("peer", "#助手 问AI：重试成功", 0),),
+            ),
+        ]
+    )
+    source = WeChatVisualMessageSource(
+        backend,
+        extractor,
+        expected_conversation="固定会话",
+    )
+
+    with pytest.raises(DesktopActionFailure, match="CAPTURE_IMAGE_BLANK"):
+        await source.poll()
+    assert extractor.calls == 0
+
+    with pytest.raises(DesktopActionFailure, match="VISION_UNAVAILABLE"):
+        await source.poll()
+    assert extractor.calls == 1
+
+    # Since extraction failed, the frame gate did not advance and retries on the same frame.
+    retried = await source.poll()
+    assert [msg.content for msg in retried] == ["#助手 问AI：重试成功"]
+    assert retried[0].conversation_label == "固定会话"
+    assert extractor.calls == 2
+    # When expected_conversation is fixed, title crop is skipped.
+    assert extractor.last_title_png is None
+
+
+@pytest.mark.asyncio
+async def test_control_server_visual_extractor_roundtrip_and_error_mapping() -> None:
+    received_bodies: list[dict[str, Any]] = []
+    next_status = 200
+    next_payload: dict[str, Any] = {
+        "completionTokens": 10,
+        "conversationTitle": "好友A",
+        "messages": [
+            {"positionIndex": 0, "senderRole": "peer", "text": "#助手 搜 鼠标"},
+            {"positionIndex": 1, "senderRole": "self", "text": "收到"},
+        ],
+        "model": "qwen-vl-plus",
+        "promptTokens": 40,
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length).decode("utf-8")
+            received_bodies.append(json.loads(raw))
+            body = json.dumps(next_payload).encode("utf-8")
+            self.send_response(next_status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        extractor = ControlServerVisualExtractor(f"http://127.0.0.1:{server.server_port}")
+        result = await extractor.extract(message_png=b"png-msg", title_png=b"png-title")
+        assert result.conversation_title == "好友A"
+        assert [m.text for m in result.messages] == ["#助手 搜 鼠标", "收到"]
+        assert received_bodies[0]["mimeType"] == "image/png"
+        assert "titleImageBase64" in received_bodies[0]
+
+        next_status = 503
+        next_payload = {"code": "VISION_NOT_CONFIGURED", "message": "not configured"}
+        with pytest.raises(DesktopActionFailure, match="VISION_NOT_CONFIGURED"):
+            await extractor.extract(message_png=b"png-msg")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_parse_visual_extraction_json_rejects_malformed_payloads() -> None:
+    with pytest.raises(DesktopActionFailure, match="VISION_EXTRACTION_INVALID"):
+        parse_visual_extraction_json("not-json")
+    with pytest.raises(DesktopActionFailure, match="VISION_EXTRACTION_INVALID"):
+        parse_visual_extraction_json(
+            '{"messages":[{"senderRole":"bot","text":"x","positionIndex":0}]}'
+        )
+    with pytest.raises(DesktopActionFailure, match="VISION_EXTRACTION_INVALID"):
+        parse_visual_extraction_json(
+            '{"messages":[{"senderRole":"peer","text":"x","positionIndex":-1}]}'
+        )
+
+
+@pytest.mark.asyncio
+async def test_visual_source_feeds_wechat_message_pump_and_deduplicates() -> None:
+    import asyncio
+
+    frame = _render_synthetic_wechat_png()
+    backend = FakeVisualBackend([frame, frame])
+    extractor = FakeVisualExtractor(
+        [
+            VisualChatExtraction(
+                conversation_title="测试好友",
+                messages=(
+                    ExtractedVisualMessage("peer", "#助手 问AI：什么是零信任", 0),
+                    ExtractedVisualMessage("self", "我自己的历史回复", 1),
+                ),
+            )
+        ]
+    )
+    source = WeChatVisualMessageSource(
+        backend,
+        extractor,
+        clock=lambda: datetime(2026, 12, 4, 6, 0, tzinfo=UTC),
+    )
+    encoder = WeChatMessageEncoder(IdentityHasher(b"k" * 32))
+    pump = WeChatMessagePump(
+        source,
+        encoder,
+        deduplicator=MessageDeduplicator(),
+        poll_interval=0.01,
+    )
+    published: list[str] = []
+    stop_event = asyncio.Event()
+
+    async def publish(message: Any) -> None:
+        published.append(message.payload.content)
+        stop_event.set()
+
+    await pump.run(publish, stop_event)
+    assert published == ["#助手 问AI：什么是零信任"]

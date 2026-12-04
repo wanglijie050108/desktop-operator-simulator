@@ -149,6 +149,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AcceptedAgentBroadcast"
+  /api/v1/vision/chat-extract:
+    post:
+      operationId: extractVisualChatMessages
+      description: >-
+        Extracts visible peer/self chat bubbles from a bounded chat-window screenshot crop via
+        the configured multimodal vision model. Untrusted visual data only; fails closed when
+        vision extraction is unconfigured.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VisionChatExtractRequest"
+      responses:
+        "200":
+          description: Extracted chat messages and optional conversation title.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VisionChatExtractResponse"
+        "502":
+          description: Vision output did not conform to the extraction schema.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: Vision extractor is unconfigured or unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   parameters:
     TaskId:
@@ -659,6 +691,55 @@ components:
         accepted:
           const: true
         notifiedAgents:
+          type: integer
+          minimum: 0
+    VisionChatExtractRequest:
+      type: object
+      required: [imageBase64, mimeType]
+      additionalProperties: false
+      properties:
+        imageBase64:
+          type: string
+          minLength: 16
+          maxLength: 1500000
+        mimeType:
+          type: string
+          enum: [image/png, image/jpeg]
+        titleImageBase64:
+          type: string
+          minLength: 16
+          maxLength: 500000
+    ExtractedVisualChatMessage:
+      type: object
+      required: [positionIndex, senderRole, text]
+      additionalProperties: false
+      properties:
+        positionIndex:
+          type: integer
+          minimum: 0
+        senderRole:
+          type: string
+          enum: [peer, self]
+        text:
+          type: string
+          minLength: 1
+    VisionChatExtractResponse:
+      type: object
+      required: [completionTokens, conversationTitle, messages, model, promptTokens]
+      additionalProperties: false
+      properties:
+        completionTokens:
+          type: integer
+          minimum: 0
+        conversationTitle:
+          type: [string, "null"]
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExtractedVisualChatMessage"
+        model:
+          type: string
+        promptTokens:
           type: integer
           minimum: 0
   responses:

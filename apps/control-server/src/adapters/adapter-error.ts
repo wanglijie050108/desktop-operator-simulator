@@ -33,7 +33,10 @@ export type AdapterErrorCode =
   | "CONVERSATION_VERIFICATION_UNAVAILABLE"
   | "TASK_CANCELLED"
   | "COMMAND_EXPIRED"
-  | "DUPLICATE_COMMAND";
+  | "DUPLICATE_COMMAND"
+  | "VISION_NOT_CONFIGURED"
+  | "VISION_UNAVAILABLE"
+  | "VISION_EXTRACTION_INVALID";
 
 export class AdapterError extends Error {
   public constructor(

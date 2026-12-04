@@ -316,4 +316,83 @@ describe("control server", () => {
     expect(response.statusCode).toBe(409);
     expect(response.json()).toMatchObject({ code: "TASK_NOT_RECOVERABLE" });
   });
+
+  it("fails closed when visual chat extraction is requested without a vision extractor", async () => {
+    const app = await buildApp();
+    openApps.push(app);
+
+    const response = await app.inject({
+      method: "POST",
+      payload: {
+        imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
+        mimeType: "image/png",
+      },
+      url: "/api/v1/vision/chat-extract",
+    });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({ code: "VISION_NOT_CONFIGURED" });
+  });
+
+  it("extracts visual chat messages through the injected vision extractor", async () => {
+    const app = await buildApp({
+      visionExtractor: {
+        extract: () =>
+          Promise.resolve({
+            completionTokens: 12,
+            conversationTitle: "专用测试会话",
+            messages: [
+              { positionIndex: 0, senderRole: "peer", text: "#助手 问AI：测试" },
+              { positionIndex: 1, senderRole: "self", text: "【HOS-ACK】测试" },
+            ],
+            model: "fake-vision-v1",
+            promptTokens: 55,
+          }),
+      },
+    });
+    openApps.push(app);
+
+    const response = await app.inject({
+      method: "POST",
+      payload: {
+        imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
+        mimeType: "image/png",
+      },
+      url: "/api/v1/vision/chat-extract",
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toStrictEqual({
+      completionTokens: 12,
+      conversationTitle: "专用测试会话",
+      messages: [
+        { positionIndex: 0, senderRole: "peer", text: "#助手 问AI：测试" },
+        { positionIndex: 1, senderRole: "self", text: "【HOS-ACK】测试" },
+      ],
+      model: "fake-vision-v1",
+      promptTokens: 55,
+    });
+  });
+
+  it("maps malformed vision output to 502 VISION_EXTRACTION_INVALID", async () => {
+    const app = await buildApp({
+      visionExtractor: {
+        extract: () =>
+          Promise.reject(new AdapterError("VISION_EXTRACTION_INVALID", "bad output schema")),
+      },
+    });
+    openApps.push(app);
+
+    const response = await app.inject({
+      method: "POST",
+      payload: {
+        imageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
+        mimeType: "image/png",
+      },
+      url: "/api/v1/vision/chat-extract",
+    });
+
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toMatchObject({ code: "VISION_EXTRACTION_INVALID" });
+  });
 });

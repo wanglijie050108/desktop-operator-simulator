@@ -18,6 +18,11 @@ import {
   type ProductSearchAdapter,
   UnavailableProductSearchAdapter,
 } from "./adapters/product-search-adapter.js";
+import {
+  UnavailableVisionChatExtractor,
+  type VisionChatExtractor,
+} from "./adapters/vision-chat-extractor.js";
+import { AdapterError } from "./adapters/adapter-error.js";
 import { AgentGateway } from "./application/agent-gateway.js";
 import { AiQuestionWorkflow } from "./application/ai-question-workflow.js";
 import { ArtifactCleanupService } from "./application/artifact-cleanup.js";
@@ -84,6 +89,35 @@ const acceptedResponseSchema = Type.Object(
   {
     accepted: Type.Literal(true),
     notifiedAgents: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false },
+);
+
+const visionChatExtractRequestSchema = Type.Object(
+  {
+    imageBase64: Type.String({ maxLength: 1_500_000, minLength: 16 }),
+    mimeType: Type.Union([Type.Literal("image/png"), Type.Literal("image/jpeg")]),
+    titleImageBase64: Type.Optional(Type.String({ maxLength: 500_000, minLength: 16 })),
+  },
+  { additionalProperties: false },
+);
+
+const visionChatExtractResponseSchema = Type.Object(
+  {
+    completionTokens: Type.Integer({ minimum: 0 }),
+    conversationTitle: Type.Union([Type.String(), Type.Null()]),
+    messages: Type.Array(
+      Type.Object(
+        {
+          positionIndex: Type.Integer({ minimum: 0 }),
+          senderRole: Type.Union([Type.Literal("peer"), Type.Literal("self")]),
+          text: Type.String({ minLength: 1 }),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+    model: Type.String(),
+    promptTokens: Type.Integer({ minimum: 0 }),
   },
   { additionalProperties: false },
 );
@@ -354,6 +388,7 @@ export interface BuildAppOptions {
   retry?: RetryPolicy;
   trustedSenderIds?: readonly string[];
   version?: string;
+  visionExtractor?: VisionChatExtractor;
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyInstance> {
@@ -474,6 +509,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     ...(options.now === undefined ? {} : { now: options.now }),
   });
   const statisticsService = new StatisticsService(taskRepository);
+  const visionExtractor = options.visionExtractor ?? new UnavailableVisionChatExtractor();
   const artifactCleanup = new ArtifactCleanupService({
     directory: options.artifactDir ?? "./data/artifacts",
     intervalMs: options.artifactCleanupIntervalMs ?? 3_600_000,
@@ -687,6 +723,62 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     (_request, reply) => {
       const notifiedAgents = agentGateway.emergencyStop("Administrator emergency stop");
       return reply.code(202).send({ accepted: true, notifiedAgents });
+    },
+  );
+
+  app.post<{
+    Body: {
+      imageBase64: string;
+      mimeType: "image/png" | "image/jpeg";
+      titleImageBase64?: string;
+    };
+  }>(
+    "/api/v1/vision/chat-extract",
+    {
+      bodyLimit: 2 * 1024 * 1024,
+      schema: {
+        body: visionChatExtractRequestSchema,
+        response: {
+          200: visionChatExtractResponseSchema,
+          502: errorSchema,
+          503: errorSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      try {
+        const result = await visionExtractor.extract({
+          imageBase64: request.body.imageBase64,
+          mimeType: request.body.mimeType,
+          signal: AbortSignal.timeout(30_000),
+          ...(request.body.titleImageBase64 === undefined
+            ? {}
+            : { titleImageBase64: request.body.titleImageBase64 }),
+        });
+        const peerCount = result.messages.filter((item) => item.senderRole === "peer").length;
+        app.log.info(
+          {
+            messageCount: result.messages.length,
+            model: result.model,
+            peerCount,
+            selfCount: result.messages.length - peerCount,
+          },
+          "Vision chat extraction completed",
+        );
+        return result;
+      } catch (error) {
+        const code = error instanceof AdapterError ? error.code : "VISION_UNAVAILABLE";
+        const statusCode = code === "VISION_EXTRACTION_INVALID" ? 502 : 503;
+        app.log.warn({ errorCode: code }, "Vision chat extraction unavailable or rejected");
+        return reply.code(statusCode).send({
+          code,
+          message:
+            code === "VISION_NOT_CONFIGURED"
+              ? "Multimodal vision extraction is not configured"
+              : "Multimodal vision extraction failed",
+          requestId: randomUUID(),
+        });
+      }
     },
   );
 

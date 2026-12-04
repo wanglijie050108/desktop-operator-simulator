@@ -7,15 +7,24 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from .policy import ALL_DESKTOP_ACTIONS, AgentCommandPolicy
 from .protocol import AgentCapability
+from .wechat_visual_source import (
+    DEFAULT_MESSAGE_REGION,
+    DEFAULT_TITLE_REGION,
+    NormalizedRegion,
+    parse_normalized_region,
+    validate_loopback_http_url,
+)
 from .windows_executor import DisplayProfile
 
 DEFAULT_AGENT_ID = UUID("00000000-0000-4000-8000-000000000001")
 DEFAULT_SERVER_URL = "ws://127.0.0.1:7070/ws/agent"
+DEFAULT_SERVER_HTTP_URL = "http://127.0.0.1:7070"
 DEFAULT_AGENT_NAME = "python-placeholder-agent"
 DEFAULT_AGENT_VERSION = "0.1.0"
 DEFAULT_ARTIFACT_DIRECTORY = Path("data/artifacts/desktop-agent")
@@ -86,8 +95,13 @@ class AgentOptions:
     allowed_processes: frozenset[str] = frozenset()
     coordinate_mouse_profile: DisplayProfile | None = None
     wechat_ingress_enabled: bool = False
+    wechat_ingress_mode: Literal["uia", "visual"] = "uia"
     wechat_send_enabled: bool = False
     wechat_process_name: str = "Weixin.exe"
+    control_server_http_url: str = DEFAULT_SERVER_HTTP_URL
+    wechat_visual_expected_conversation: str | None = None
+    wechat_visual_message_region: NormalizedRegion = DEFAULT_MESSAGE_REGION
+    wechat_visual_title_region: NormalizedRegion | None = DEFAULT_TITLE_REGION
     identity_key: bytes = b""
     artifact_directory: Path = DEFAULT_ARTIFACT_DIRECTORY
     initial_reconnect_delay: float = 0.25
@@ -138,6 +152,9 @@ class AgentOptions:
             raise ValueError(
                 "AGENT_IDENTITY_KEY must contain at least 32 bytes when WeChat send is enabled"
             )
+        if self.wechat_ingress_mode not in {"uia", "visual"}:
+            raise ValueError("AGENT_WECHAT_INGRESS_MODE must be uia or visual")
+        validate_loopback_http_url(self.control_server_http_url)
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> AgentOptions:
@@ -158,12 +175,43 @@ class AgentOptions:
             values.get("AGENT_WECHAT_INGRESS_ENABLED"),
             default=False,
         )
+        raw_ingress_mode = (values.get("AGENT_WECHAT_INGRESS_MODE") or "uia").strip().lower()
+        if raw_ingress_mode not in {"uia", "visual"}:
+            raise ValueError("AGENT_WECHAT_INGRESS_MODE must be uia or visual")
+        wechat_ingress_mode: Literal["uia", "visual"] = (
+            "visual" if raw_ingress_mode == "visual" else "uia"
+        )
         wechat_send_enabled = _parse_boolean(
             "AGENT_WECHAT_SEND_ENABLED",
             values.get("AGENT_WECHAT_SEND_ENABLED"),
             default=False,
         )
         wechat_process_name = values.get("AGENT_WECHAT_PROCESS", "Weixin.exe")
+        control_server_http_url = validate_loopback_http_url(
+            values.get("CONTROL_SERVER_HTTP_URL", DEFAULT_SERVER_HTTP_URL)
+        )
+        raw_visual_conversation = values.get("AGENT_WECHAT_VISUAL_CONVERSATION")
+        wechat_visual_expected_conversation = (
+            raw_visual_conversation.strip()
+            if raw_visual_conversation and raw_visual_conversation.strip()
+            else None
+        )
+        raw_message_region = values.get("AGENT_WECHAT_VISUAL_MESSAGE_REGION")
+        wechat_visual_message_region = (
+            parse_normalized_region(raw_message_region)
+            if raw_message_region and raw_message_region.strip()
+            else DEFAULT_MESSAGE_REGION
+        )
+        raw_title_region = values.get("AGENT_WECHAT_VISUAL_TITLE_REGION")
+        wechat_visual_title_region = (
+            None
+            if raw_title_region is not None and raw_title_region.strip().lower() == "none"
+            else (
+                parse_normalized_region(raw_title_region)
+                if raw_title_region and raw_title_region.strip()
+                else DEFAULT_TITLE_REGION
+            )
+        )
         raw_identity_key = values.get("AGENT_IDENTITY_KEY")
         identity_key = bytes.fromhex(raw_identity_key) if raw_identity_key else b""
         artifact_directory_text = values.get(
@@ -200,8 +248,13 @@ class AgentOptions:
                 values.get("AGENT_COORDINATE_MOUSE_PROFILE")
             ),
             wechat_ingress_enabled=wechat_ingress_enabled,
+            wechat_ingress_mode=wechat_ingress_mode,
             wechat_send_enabled=wechat_send_enabled,
             wechat_process_name=wechat_process_name,
+            control_server_http_url=control_server_http_url,
+            wechat_visual_expected_conversation=wechat_visual_expected_conversation,
+            wechat_visual_message_region=wechat_visual_message_region,
+            wechat_visual_title_region=wechat_visual_title_region,
             identity_key=identity_key,
             artifact_directory=Path(artifact_directory_text),
         )

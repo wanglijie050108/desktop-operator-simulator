@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import importlib
+import io
 import platform
 import subprocess
 import sys
@@ -310,6 +311,11 @@ class PywinautoWindowsBackend:
 
     def capture_window(self, target: WindowTarget, destination: Path) -> None:
         self._window(target).capture_as_image().save(str(destination), format="PNG")
+
+    def capture_window_png(self, target: WindowTarget) -> bytes:
+        buffer = io.BytesIO()
+        self._window(target).capture_as_image().save(buffer, format="PNG")
+        return buffer.getvalue()
 
     def read_document_text(self, target: WindowTarget) -> str:
         window = self._window(target)

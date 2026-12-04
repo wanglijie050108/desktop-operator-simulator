@@ -21,6 +21,8 @@ desktop-agent-windows-mouse-spike = "desktop_agent.notepad_mouse_spike:main"
 desktop-agent-wechat-inspect = "desktop_agent.uia_inspection:main"
 desktop-agent-wechat-spike = "desktop_agent.wechat_spike:main"
 desktop-agent-wechat-receive-spike = "desktop_agent.wechat_receive_spike:main"
+desktop-agent-wechat-visual-inspect = "desktop_agent.wechat_visual_receive_spike:inspect_main"
+desktop-agent-wechat-visual-receive = "desktop_agent.wechat_visual_receive_spike:main"
 
 [dependency-groups]
 dev = [

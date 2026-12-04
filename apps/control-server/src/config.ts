@@ -1,3 +1,5 @@
+import { loadVisionConfig, type VisionChatConfig } from "./adapters/vision-chat-extractor.js";
+
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 7070;
 const LOOPBACK_HOSTS = new Set([DEFAULT_HOST, "localhost", "::1"]);
@@ -28,6 +30,7 @@ export interface ServerConfig {
   port: number;
   reaperIntervalMs: number;
   trustedSenderIds: string[];
+  vision?: VisionChatConfig;
 }
 
 export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -139,6 +142,7 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
   }
 
   const aiPage = loadAiPageConfig(environment);
+  const vision = loadVisionConfig(environment);
   return {
     ...(aiPage === undefined ? {} : { aiPage }),
     allowedShoppingDomains: [...new Set(allowedShoppingDomains)],
@@ -153,6 +157,7 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
     port,
     reaperIntervalMs,
     trustedSenderIds: [...new Set(trustedSenderIds)],
+    ...(vision === undefined ? {} : { vision }),
   };
 }
 

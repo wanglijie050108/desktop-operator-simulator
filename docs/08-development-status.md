@@ -1,6 +1,6 @@
 # 开发状态
 
-最后更新：2026-12-01
+最后更新：2026-12-04
 
 本文记录仓库当前已实现和未实现的事实状态。实施顺序与验收标准仍以
 [`04-implementation-plan.md`](04-implementation-plan.md) 和
@@ -84,6 +84,32 @@
 - **验证**：`npm run check:python` PASSED，**319 passed / 2 skipped**，覆盖率
   **92.48%**，`mypy src tests` 0 错误；真实 Windows 业务窗口/微信接收/20 轮闭环
   **NOT_EXECUTED**。
+
+## 微信视觉接收链路（2026-12-04，代码与跨进程模拟集成完成；实机 NOT_EXECUTED）
+
+针对微信 4.2.x 关闭 UIA 提供程序（`WM_GETOBJECT=0`）导致的接收阻塞，在不触碰跨进程读写内存或破解本地库红线的前提下，落地“窗口截图 + AI 视觉识别”兜底接收链路（模型调用保留在 Control Server，Python Agent 仅负责受限截图与帧差门控，符合 ADR-010 D2/D3/D9）：
+
+- **Control Server 多模态视觉提取**：新增 `adapters/vision-chat-extractor.ts`
+  （`OpenAiVisionChatExtractor` / `UnavailableVisionChatExtractor`）与
+  `POST /api/v1/vision/chat-extract`（同步更新 `contracts/openapi.yaml`）；使用内置 `fetch`
+  对接 OpenAI 兼容多模态接口（优先 `VISION_API_BASE`/`VISION_API_KEY`/`VISION_MODEL`，
+  回落 `LLM_*`），默认失败关闭为 `503 VISION_NOT_CONFIGURED`；输出严格校验并区分左侧
+  `peer` 来信气泡与右侧 `self` 已发气泡，气泡内容按不可信数据处理且不写入服务端日志。
+- **Python 窗口截图与帧差门控接收源**：`windows_backend.py` 新增内存 PNG 截图
+  `capture_window_png`（不落盘明文聊天截图）；新增 `wechat_visual_source.py`
+  （`WeChatVisualMessageSource`、`PillowImageProcessor`、`ControlServerVisualExtractor`）：
+  按窗口相对归一化比例裁剪消息区与标题区、黑屏/纯色失败关闭为 `CAPTURE_IMAGE_BLANK`、
+  32×32 灰度像素差门控跳过未变化画面、强校验只接入环回 `CONTROL_SERVER_HTTP_URL`、
+  过滤 `self` 气泡后复用 `WeChatMessagePump` 去重与 HMAC 编码上送；由
+  `AGENT_WECHAT_INGRESS_MODE=visual` 显式开启（默认仍为 `uia`）。
+- **只读预检与 20 轮视觉接收 Spike**：新增 `wechat_visual_receive_spike.py`
+  （`npm run test:spike:m0:wechat-visual-inspect` 只输出尺寸与非黑像素比例、不保存图片；
+  `npm run test:spike:m0:wechat-visual-receive` 半自动 20 轮验证）。
+- **顺带修复**：`eslint.config.mjs` 的 `ignores` 补齐 `**/data/**`，防止本地运行生成的
+  gitignored `data/browser-profile/` 触发 ESLint 误报。
+- **实机验证状态**：`Weixin.exe` 当前无可见聊天窗口（实机 `window_count=0`）且本机未配置
+  实测 `VISION_API_BASE`/`LLM_API_BASE`，因此真实微信窗口截图预检与 20 轮视觉接收 Spike
+  均保持 **NOT_EXECUTED**；上述能力目前仅由单测、合成 PNG 夹具与跨进程集成测试验证。
 
 ## 当前结论
 

@@ -1,5 +1,9 @@
 import { createAiPageAdapter } from "./adapters/ai-page-adapter-factory.js";
 import type { AiQuestionAdapter } from "./adapters/ai-question-adapter.js";
+import {
+  OpenAiVisionChatExtractor,
+  type VisionChatExtractor,
+} from "./adapters/vision-chat-extractor.js";
 import { buildApp } from "./app.js";
 import { loadServerConfig } from "./config.js";
 
@@ -7,8 +11,11 @@ try {
   const config = loadServerConfig();
   const aiAdapter: AiQuestionAdapter | undefined =
     config.aiPage === undefined ? undefined : createAiPageAdapter(config.aiPage);
+  const visionExtractor: VisionChatExtractor | undefined =
+    config.vision === undefined ? undefined : new OpenAiVisionChatExtractor(config.vision);
   const app = await buildApp({
     ...(aiAdapter === undefined ? {} : { aiAdapter }),
+    ...(visionExtractor === undefined ? {} : { visionExtractor }),
     allowedShoppingDomains: config.allowedShoppingDomains,
     artifactCleanupIntervalMs: config.artifactCleanupIntervalMs,
     artifactDir: config.artifactDir,
