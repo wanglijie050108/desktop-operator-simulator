@@ -17,7 +17,12 @@ from desktop_agent.wechat_visual_receive_spike import (
     write_inspect_report,
     write_report,
 )
-from desktop_agent.windows_executor import DesktopActionFailure, WindowTarget
+from desktop_agent.windows_executor import (
+    DesktopActionFailure,
+    ElementBounds,
+    ScreenPoint,
+    WindowTarget,
+)
 
 
 def _render_test_chat_png(*, black_screen: bool = False) -> bytes:
@@ -29,6 +34,9 @@ def _render_test_chat_png(*, black_screen: bool = False) -> bytes:
         img = Image.new("RGB", (900, 700), (245, 245, 245))
         draw = ImageDraw.Draw(img)
         draw.rectangle((0, 0, 234, 700), fill=(230, 230, 230))
+        draw.rectangle((235, 0, 900, 56), fill=(240, 240, 240))
+        draw.rectangle((235, 560, 900, 561), fill=(210, 210, 210))
+        draw.rectangle((235, 561, 900, 700), fill=(248, 248, 248))
         draw.rectangle((280, 110, 560, 170), fill=(255, 255, 255), outline=(210, 210, 210))
         draw.rectangle((580, 200, 860, 260), fill=(149, 236, 105))
     buf = io.BytesIO()
@@ -41,6 +49,7 @@ class FakeVisualSpikeBackend:
         self._png_bytes = png_bytes or _render_test_chat_png()
         self._fail_send = fail_send
         self.sent_texts: list[str] = []
+        self.sent_at_points: list[tuple[ScreenPoint, str]] = []
         self.released = 0
 
     def find_window(self, process_name: str, title_contains: str | None) -> WindowTarget:
@@ -48,6 +57,9 @@ class FakeVisualSpikeBackend:
 
     def capture_window_png(self, target: WindowTarget) -> bytes:
         return self._png_bytes
+
+    def window_bounds(self, target: WindowTarget) -> ElementBounds:
+        return ElementBounds(left=100, top=100, width=900, height=700)
 
     def activate(self, target: WindowTarget) -> None:
         return None
@@ -59,6 +71,9 @@ class FakeVisualSpikeBackend:
         if self._fail_send:
             raise DesktopActionFailure("UI_ELEMENT_NOT_FOUND")
         self.sent_texts.append(text)
+
+    def send_chat_text_at_point(self, target: WindowTarget, point: ScreenPoint, text: str) -> None:
+        self.sent_at_points.append((point, text))
 
     def release_inputs(self) -> None:
         self.released += 1
@@ -330,3 +345,47 @@ async def test_visual_receive_spike_trace_logs_to_stderr_only(
     assert "UNMATCHED_TRACE_TEXT" in captured.err
     report_path = write_report(report, tmp_path)
     assert "UNMATCHED_TRACE_TEXT" not in report_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_visual_receive_spike_supports_visual_and_auto_reply_modes() -> None:
+    backend = FakeVisualSpikeBackend(fail_send=True)
+    source = ScriptedVisualSource()
+    visual_opts = load_wechat_visual_receive_spike_options(
+        {
+            "WECHAT_EXPECTED_CONVERSATION": "测试",
+            "AGENT_IDENTITY_KEY": "ab" * 32,
+            "WECHAT_SPIKE_CONFIRM": "1",
+            "WECHAT_RECV_SPIKE_ITERATIONS": "1",
+            "WECHAT_VISUAL_REPLY_MODE": "visual",
+        }
+    )
+    report = await run_wechat_visual_receive_spike(
+        backend,
+        source,
+        visual_opts,
+        prompt=lambda _i, probe: source.emit_probe(probe),
+        poll_interval=0.001,
+    )
+    assert report.passed is True
+    assert report.runs[0].reply_sent is True
+    assert len(backend.sent_at_points) == 1
+
+    auto_opts = load_wechat_visual_receive_spike_options(
+        {
+            "WECHAT_EXPECTED_CONVERSATION": "测试",
+            "AGENT_IDENTITY_KEY": "ab" * 32,
+            "WECHAT_SPIKE_CONFIRM": "1",
+            "WECHAT_RECV_SPIKE_ITERATIONS": "1",
+            "WECHAT_VISUAL_REPLY_MODE": "auto",
+        }
+    )
+    auto_report = await run_wechat_visual_receive_spike(
+        backend,
+        source,
+        auto_opts,
+        prompt=lambda _i, probe: source.emit_probe(probe),
+        poll_interval=0.001,
+    )
+    assert auto_report.passed is True
+    assert len(backend.sent_at_points) == 2

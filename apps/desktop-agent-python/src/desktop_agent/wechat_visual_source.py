@@ -19,6 +19,7 @@ import base64
 import io
 import json
 import re
+import unicodedata
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -32,7 +33,7 @@ from .wechat_ingress import (
     MAXIMUM_MESSAGE_LENGTH,
     VisibleChatMessage,
 )
-from .windows_executor import DesktopActionFailure, WindowTarget
+from .windows_executor import DesktopActionFailure, ElementBounds, ScreenPoint, WindowTarget
 
 DEFAULT_WECHAT_PROCESS = "Weixin.exe"
 MAXIMUM_VISIBLE_MESSAGES = 50
@@ -478,6 +479,14 @@ class ControlServerVisualExtractor:
             raise ValueError("Vision request timeout must be positive")
         self._timeout_seconds = timeout_seconds
 
+    def extract_sync(
+        self,
+        *,
+        message_png: bytes,
+        title_png: bytes | None = None,
+    ) -> VisualChatExtraction:
+        return self._extract_sync(message_png, title_png)
+
     async def extract(
         self,
         *,
@@ -576,6 +585,104 @@ def _extract_error_code(error: urllib.error.HTTPError) -> str | None:
     return None
 
 
+def _normalize_peer_key(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text).strip()
+    return re.sub(r"\s+", " ", normalized)
+
+
+def extract_new_peer_messages(
+    previous_normalized: Sequence[str],
+    current: Sequence[ExtractedVisualMessage],
+) -> list[ExtractedVisualMessage]:
+    """Return only newly arrived trailing peer messages across scroll-shifted screenshots."""
+
+    if not current:
+        return []
+    if not previous_normalized:
+        return list(current)
+
+    prev = list(previous_normalized)
+    curr_keys = [_normalize_peer_key(item.text) for item in current]
+    max_overlap = min(len(prev), len(curr_keys))
+    for overlap in range(max_overlap, 0, -1):
+        if prev[-overlap:] == curr_keys[:overlap]:
+            return list(current[overlap:])
+
+    for anchor_offset in (-1, -2):
+        if abs(anchor_offset) > len(prev):
+            continue
+        anchor = prev[anchor_offset]
+        for idx in range(len(curr_keys) - 1, -1, -1):
+            if curr_keys[idx] == anchor:
+                return list(current[idx + 1 :])
+
+    return list(current)
+
+
+class SyncVisualChatExtractor(Protocol):
+    def extract_sync(
+        self,
+        *,
+        message_png: bytes,
+        title_png: bytes | None = None,
+    ) -> VisualChatExtraction: ...
+
+
+def compute_composer_click_point(
+    bounds: ElementBounds,
+    layout: DetectedChatLayout,
+) -> ScreenPoint:
+    """Compute a physical screen coordinate inside the detected WeChat composer input area."""
+
+    if not layout.detected_bottom:
+        raise DesktopActionFailure("CHAT_INPUT_NOT_FOUND")
+    rel_x = (layout.message_region.left + layout.message_region.right) / 2.0
+    rel_y = layout.message_region.bottom + 0.45 * (1.0 - layout.message_region.bottom)
+    point = ScreenPoint(
+        x=bounds.left + round(bounds.width * rel_x),
+        y=bounds.top + round(bounds.height * rel_y),
+    )
+    if not bounds.contains(point):
+        raise DesktopActionFailure("UI_ELEMENT_OUT_OF_VIEW")
+    return point
+
+
+class VisualWeChatReplyHelper:
+    """Visual title verification and composer click-point locator for WeChat 4.x replies."""
+
+    def __init__(
+        self,
+        extractor: SyncVisualChatExtractor,
+        *,
+        processor: ImageRegionProcessor | None = None,
+    ) -> None:
+        self._extractor = extractor
+        self._processor: ImageRegionProcessor = processor or PillowImageProcessor()
+
+    def detect_layout(self, window_png: bytes) -> DetectedChatLayout:
+        stats = self._processor.inspect_png(window_png)
+        if not stats.usable:
+            raise DesktopActionFailure("CAPTURE_IMAGE_BLANK")
+        return self._processor.detect_chat_layout(window_png)
+
+    def inspect_and_read_title(self, window_png: bytes) -> tuple[str, DetectedChatLayout]:
+        layout = self.detect_layout(window_png)
+        message_png = self._processor.crop_and_resize(window_png, layout.message_region)
+        title_png = self._processor.crop_and_resize(window_png, layout.title_region)
+        extraction = self._extractor.extract_sync(message_png=message_png, title_png=title_png)
+        title = extraction.conversation_title.strip() if extraction.conversation_title else ""
+        if not title:
+            raise DesktopActionFailure("CONVERSATION_TITLE_NOT_FOUND")
+        return (title, layout)
+
+    def composer_click_point(
+        self,
+        bounds: ElementBounds,
+        layout: DetectedChatLayout,
+    ) -> ScreenPoint:
+        return compute_composer_click_point(bounds, layout)
+
+
 class WeChatVisualMessageSource:
     """WeChatMessageSource driven by window screenshots + Control Server vision parsing."""
 
@@ -593,6 +700,8 @@ class WeChatVisualMessageSource:
         ignored_content_prefixes: Sequence[str] = (),
         max_width: int = DEFAULT_IMAGE_MAX_WIDTH,
         clock: Callable[[], datetime] | None = None,
+        incremental_only: bool = False,
+        skip_initial_messages: bool = False,
     ) -> None:
         self._backend = backend
         self._extractor = extractor
@@ -609,8 +718,13 @@ class WeChatVisualMessageSource:
         self._ignored_prefixes = tuple(prefix for prefix in ignored_content_prefixes if prefix)
         self._max_width = max_width
         self._clock = clock or (lambda: datetime.now(UTC))
+        self._incremental_only = incremental_only
+        self._skip_initial_messages = skip_initial_messages
         self._last_signature: bytes | None = None
         self._last_region: NormalizedRegion | None = None
+        self._previous_peer_keys: list[str] = []
+        self._initialized_baseline = False
+        self._emitted_sequence = 0
         self.last_extraction: VisualChatExtraction | None = None
         self.last_layout: DetectedChatLayout | None = None
         self.last_message_region: NormalizedRegion | None = None
@@ -683,7 +797,7 @@ class WeChatVisualMessageSource:
         )[:MAXIMUM_LABEL_LENGTH]
         observed_at = self._clock()
 
-        messages: list[VisibleChatMessage] = []
+        filtered_peers: list[ExtractedVisualMessage] = []
         for item in extraction.messages:
             if item.sender_role != "peer":
                 continue
@@ -692,15 +806,45 @@ class WeChatVisualMessageSource:
                 continue
             if any(text.startswith(prefix) for prefix in self._ignored_prefixes):
                 continue
+            filtered_peers.append(
+                ExtractedVisualMessage(
+                    sender_role=item.sender_role,
+                    text=text[:MAXIMUM_MESSAGE_LENGTH],
+                    position_index=item.position_index,
+                )
+            )
+            if len(filtered_peers) >= MAXIMUM_VISIBLE_MESSAGES:
+                break
+
+        if self._incremental_only:
+            curr_keys = [_normalize_peer_key(item.text) for item in filtered_peers]
+            if not self._initialized_baseline:
+                self._initialized_baseline = True
+                self._previous_peer_keys = curr_keys
+                if self._skip_initial_messages:
+                    return ()
+                selected_peers = filtered_peers
+            else:
+                selected_peers = extract_new_peer_messages(self._previous_peer_keys, filtered_peers)
+                if curr_keys:
+                    self._previous_peer_keys = curr_keys
+        else:
+            selected_peers = filtered_peers
+
+        messages: list[VisibleChatMessage] = []
+        for item in selected_peers:
+            source_id: str | None = None
+            if self._incremental_only:
+                self._emitted_sequence += 1
+                source_id = f"visual-seq-{self._emitted_sequence}"
             messages.append(
                 VisibleChatMessage(
                     conversation_label=conversation_label,
                     sender_label=conversation_label,
-                    content=text[:MAXIMUM_MESSAGE_LENGTH],
+                    content=item.text,
                     observed_at=observed_at,
                     visible_index=item.position_index,
+                    source_message_id=source_id,
                 )
             )
-            if len(messages) >= MAXIMUM_VISIBLE_MESSAGES:
-                break
         return tuple(messages)

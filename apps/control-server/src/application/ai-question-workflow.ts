@@ -9,6 +9,7 @@ import {
 } from "../adapters/ai-question-adapter.js";
 import type { ChatReplyAdapter } from "../adapters/chat-reply-adapter.js";
 import type { AiQuestionCommandPolicy } from "../domain/ai-question-command.js";
+import { formatChatPlainText } from "../domain/chat-reply-format.js";
 import { TASK_TIMEOUT_MS } from "../domain/task-timeout.js";
 import type { InboundMessageRepository } from "../infrastructure/database/inbound-message-repository.js";
 import type { TaskRecord, TaskRepository } from "../infrastructure/database/task-repository.js";
@@ -102,7 +103,7 @@ export class AiQuestionWorkflow {
       controller.abort(new DOMException("Task timed out", "TimeoutError"));
     }, timeoutMs);
     try {
-      await this.execute(taskId, shortCode, message.payload.conversationId, question, controller);
+      await this.execute(taskId, message.payload.conversationId, question, controller);
     } finally {
       clearTimeout(timeout);
       this.activeTasks.delete(taskId);
@@ -135,7 +136,6 @@ export class AiQuestionWorkflow {
 
   private async execute(
     taskId: string,
-    shortCode: string,
     conversationId: string,
     question: string,
     controller: AbortController,
@@ -169,7 +169,7 @@ export class AiQuestionWorkflow {
         conversationId,
         signal: controller.signal,
         taskId,
-        text: this.formatReply(shortCode, result),
+        text: this.formatReply(result),
       });
       this.assertActive(controller.signal);
       this.finishStep(taskId, activeStep);
@@ -231,8 +231,8 @@ export class AiQuestionWorkflow {
     }
   }
 
-  private formatReply(shortCode: string, result: AiQuestionResult): string {
-    return `任务 ${shortCode} 已完成\n${result.answer}\n来源：${result.source}；耗时：${String(result.durationMs)}ms`;
+  private formatReply(result: AiQuestionResult): string {
+    return formatChatPlainText(result.answer);
   }
 
   private timestamp(): string {

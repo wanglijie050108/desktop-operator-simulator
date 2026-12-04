@@ -164,7 +164,79 @@ class PywinautoWindowsBackend:
         return process_windows
 
     def activate(self, target: WindowTarget) -> None:
-        self._window(target).set_focus()
+        try:
+            self._window(target).set_focus()
+        except Exception:
+            if not self._can_query_foreground():
+                raise
+        if not self._can_query_foreground() or self._wait_for_foreground(target, 0.15):
+            return
+
+        self._try_win32_foreground(target)
+        if self._wait_for_foreground(target, 0.25):
+            return
+
+        # Windows foreground lock blocks plain SetForegroundWindow when another app (e.g. a
+        # terminal) owns input focus; briefly attaching thread input lets activation succeed.
+        fg_hwnd = int(self._win32gui.GetForegroundWindow())
+        fg_tid = int(self._win32process.GetWindowThreadProcessId(fg_hwnd)[0]) if fg_hwnd else 0
+        cur_tid = int(ctypes.windll.kernel32.GetCurrentThreadId())  # type: ignore[attr-defined]
+        attached = False
+        if fg_tid and fg_tid != cur_tid:
+            attached = bool(
+                ctypes.windll.user32.AttachThreadInput(cur_tid, fg_tid, True)  # type: ignore[attr-defined]
+            )
+        try:
+            self._try_win32_foreground(target)
+        finally:
+            if attached:
+                ctypes.windll.user32.AttachThreadInput(cur_tid, fg_tid, False)  # type: ignore[attr-defined]
+        self._wait_for_foreground(target, 0.3)
+
+    def _can_query_foreground(self) -> bool:
+        return callable(getattr(self._win32gui, "GetForegroundWindow", None)) and callable(
+            getattr(self._win32process, "GetWindowThreadProcessId", None)
+        )
+
+    def _is_foreground_safe(self, target: WindowTarget) -> bool:
+        if not self._can_query_foreground():
+            return False
+        try:
+            return self.is_foreground(target)
+        except Exception:
+            return False
+
+    def _wait_for_foreground(self, target: WindowTarget, timeout_seconds: float) -> bool:
+        if self._is_foreground_safe(target):
+            return True
+        deadline = time.monotonic() + timeout_seconds
+        while time.monotonic() < deadline:
+            time.sleep(0.03)
+            if self._is_foreground_safe(target):
+                return True
+        return False
+
+    def _try_win32_foreground(self, target: WindowTarget) -> None:
+        show_window = getattr(self._win32gui, "ShowWindow", None)
+        if callable(show_window):
+            is_iconic = getattr(self._win32gui, "IsIconic", None)
+            sw_cmd = 9 if (callable(is_iconic) and bool(is_iconic(target.handle))) else 5
+            try:
+                show_window(target.handle, sw_cmd)
+            except Exception:
+                pass
+        bring_to_top = getattr(self._win32gui, "BringWindowToTop", None)
+        if callable(bring_to_top):
+            try:
+                bring_to_top(target.handle)
+            except Exception:
+                pass
+        set_fg = getattr(self._win32gui, "SetForegroundWindow", None)
+        if callable(set_fg):
+            try:
+                set_fg(target.handle)
+            except Exception:
+                pass
 
     def window_bounds(self, target: WindowTarget) -> ElementBounds:
         left, top, right, bottom = self._win32gui.GetWindowRect(target.handle)
@@ -370,6 +442,20 @@ class PywinautoWindowsBackend:
         # would otherwise swallow the text and Enter would submit a search instead.
         if not self._wait_for_input_text(input_control, text):
             raise DesktopActionFailure("CHAT_INPUT_VERIFICATION_FAILED")
+        self._keyboard.send_keys("{ENTER}", pause=0.02, vk_packet=False)
+
+    def send_chat_text_at_point(self, target: WindowTarget, point: ScreenPoint, text: str) -> None:
+        if not self.is_foreground(target):
+            raise DesktopActionFailure("TARGET_WINDOW_MISMATCH")
+        self.mouse_click(point, button=MouseButton.LEFT, click_count=1)
+        time.sleep(0.08)
+        if not self.is_foreground(target):
+            raise DesktopActionFailure("TARGET_WINDOW_MISMATCH")
+        self.set_clipboard_text(text)
+        self._keyboard.send_keys("^v", pause=0.02, vk_packet=False)
+        time.sleep(0.08)
+        if not self.is_foreground(target):
+            raise DesktopActionFailure("TARGET_WINDOW_MISMATCH")
         self._keyboard.send_keys("{ENTER}", pause=0.02, vk_packet=False)
 
     def read_conversation_title(self, target: WindowTarget) -> str:

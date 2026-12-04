@@ -74,9 +74,12 @@ class FakeWindowsBackend(WindowsBackend):
         self.clipboard_text: str | None = None
         self.sent_keys: str | None = None
         self.sent_chat_text: tuple[WindowTarget, str] | None = None
+        self.sent_chat_error: Exception | None = None
+        self.sent_chat_at_point: list[tuple[WindowTarget, ScreenPoint, str]] = []
         self.conversation_title = "Test Conversation"
         self.conversation_title_error: Exception | None = None
         self.screenshot: tuple[WindowTarget, Path] | None = None
+        self.window_png = b"fake-png"
         self.release_count = 0
         self.window_rect = TARGET_WINDOW
         self.control_rect = TARGET_CONTROL
@@ -145,7 +148,12 @@ class FakeWindowsBackend(WindowsBackend):
         self.sent_keys = keys
 
     def send_chat_text(self, target: WindowTarget, text: str) -> None:
+        if self.sent_chat_error is not None:
+            raise self.sent_chat_error
         self.sent_chat_text = (target, text)
+
+    def send_chat_text_at_point(self, target: WindowTarget, point: ScreenPoint, text: str) -> None:
+        self.sent_chat_at_point.append((target, point, text))
 
     def read_conversation_title(self, target: WindowTarget) -> str:
         if self.conversation_title_error is not None:
@@ -154,6 +162,9 @@ class FakeWindowsBackend(WindowsBackend):
 
     def capture_window(self, target: WindowTarget, destination: Path) -> None:
         self.screenshot = (target, destination)
+
+    def capture_window_png(self, target: WindowTarget) -> bytes:
+        return self.window_png
 
     def window_wrapper(self, target: WindowTarget) -> Any:
         self.observed_with = target
@@ -1029,6 +1040,74 @@ def test_executor_rejects_an_invalid_excluded_process_name(tmp_path: Path) -> No
 def test_inspect_tree_protocol_rejects_a_process_path() -> None:
     # A path is not a process name; observation must not be able to target an arbitrary
     # executable path. Rejected at the protocol boundary in both languages.
-    for value in ("C:\Windows\chrome.exe", "../chrome.exe", "chrome.exe --headless", "*.exe"):
+    for value in ("C:\\Windows\\chrome.exe", "../chrome.exe", "chrome.exe --headless", "*.exe"):
         with pytest.raises(ValidationError):
             payload("DESKTOP_INSPECT_TREE", {"processName": value})
+
+
+@pytest.mark.asyncio
+async def test_wechat_send_text_supports_visual_and_auto_fallback_safely(tmp_path: Path) -> None:
+    class FakeVisualReplyHelper:
+        def __init__(self, title: str, *, point: ScreenPoint | None = None) -> None:
+            self._title = title
+            self._point = point or ScreenPoint(700, 720)
+            self.fail_composer = False
+
+        def detect_layout(self, window_png: bytes) -> str:
+            return "fake-layout"
+
+        def inspect_and_read_title(self, window_png: bytes) -> tuple[str, str]:
+            return (self._title, "fake-layout")
+
+        def composer_click_point(self, bounds: ElementBounds, layout: Any) -> ScreenPoint:
+            if self.fail_composer:
+                raise DesktopActionFailure("CHAT_INPUT_NOT_FOUND")
+            return self._point
+
+    backend = FakeWindowsBackend()
+    backend.conversation_title_error = DesktopActionFailure("CONVERSATION_TITLE_NOT_FOUND")
+    desktop_executor = WindowsDesktopActionExecutor(
+        backend,
+        allowed_processes=frozenset({"Weixin.exe"}),
+        artifact_directory=tmp_path,
+        wechat_process_name="Weixin.exe",
+        conversation_identifier=lambda label: f"hmac:{label}",
+        wechat_send_mode="visual",
+        visual_reply_helper=FakeVisualReplyHelper("专测好友"),
+    )
+
+    ok = await desktop_executor.execute(
+        payload("WECHAT_SEND_TEXT", {"conversationId": "hmac:专测好友", "text": "视觉发送测试"}),
+        Event(),
+    )
+    assert ok.outcome is CommandOutcome.SUCCEEDED
+    assert backend.sent_chat_at_point == [(TARGET, ScreenPoint(700, 720), "视觉发送测试")]
+
+    mismatch = await desktop_executor.execute(
+        payload("WECHAT_SEND_TEXT", {"conversationId": "hmac:其他好友", "text": "不应发送"}),
+        Event(),
+    )
+    assert mismatch == CommandExecutionResult.failed("CONVERSATION_MISMATCH")
+    assert len(backend.sent_chat_at_point) == 1
+
+    # auto mode falls back cleanly from missing UIA title/input to visual reply
+    uia_missing_input_backend = FakeWindowsBackend()
+    uia_missing_input_backend.conversation_title_error = DesktopActionFailure(
+        "CONVERSATION_TITLE_NOT_FOUND"
+    )
+    auto_executor = WindowsDesktopActionExecutor(
+        uia_missing_input_backend,
+        allowed_processes=frozenset({"Weixin.exe"}),
+        artifact_directory=tmp_path,
+        wechat_process_name="Weixin.exe",
+        conversation_identifier=lambda label: f"hmac:{label}",
+        wechat_send_mode="auto",
+        visual_reply_helper=FakeVisualReplyHelper("自动模式好友"),
+    )
+    uia_missing_input_backend.sent_chat_error = DesktopActionFailure("UI_ELEMENT_NOT_FOUND")
+    auto_ok = await auto_executor.execute(
+        payload("WECHAT_SEND_TEXT", {"conversationId": "hmac:自动模式好友", "text": "auto回退"}),
+        Event(),
+    )
+    assert auto_ok.outcome is CommandOutcome.SUCCEEDED
+    assert len(uia_missing_input_backend.sent_chat_at_point) == 1

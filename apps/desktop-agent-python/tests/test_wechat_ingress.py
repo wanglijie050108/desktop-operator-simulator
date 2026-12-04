@@ -326,3 +326,20 @@ def test_rejects_short_key_and_invalid_deduplicator_configuration() -> None:
             WeChatMessageEncoder(IdentityHasher(HMAC_KEY)),
             poll_interval=0,
         )
+
+
+def test_wechat_identity_helper_computes_deterministic_ids() -> None:
+    from desktop_agent.wechat_identity import compute_wechat_ids
+
+    ids = compute_wechat_ids(
+        {
+            "AGENT_IDENTITY_KEY": HMAC_KEY.hex(),
+            "WECHAT_EXPECTED_CONVERSATION": "测试好友",
+        }
+    )
+    hasher = IdentityHasher(HMAC_KEY)
+    assert ids == {
+        "trustedSenderId": hasher.identifier("sender", "测试好友"),
+        "conversationId": hasher.identifier("conversation", "测试好友"),
+    }
+    assert "测试好友" not in str(ids)

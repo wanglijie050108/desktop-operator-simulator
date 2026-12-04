@@ -44,11 +44,18 @@ from .wechat_visual_source import (
     NormalizedRegion,
     PillowImageProcessor,
     WeChatVisualMessageSource,
+    compute_composer_click_point,
     parse_normalized_region,
     parse_optional_message_region,
     validate_loopback_http_url,
 )
-from .windows_executor import DesktopActionFailure, WindowTarget, normalize_process_name
+from .windows_executor import (
+    DesktopActionFailure,
+    ElementBounds,
+    ScreenPoint,
+    WindowTarget,
+    normalize_process_name,
+)
 
 SPIKE_ITERATIONS = 20
 PASS_RATE = 0.90
@@ -64,6 +71,12 @@ _PROCESS_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
 class VisualSpikeBackend(ChatWindowCaptureBackend, Protocol):
     def send_chat_text(self, target: WindowTarget, text: str) -> None: ...
+
+    def send_chat_text_at_point(
+        self, target: WindowTarget, point: ScreenPoint, text: str
+    ) -> None: ...
+
+    def window_bounds(self, target: WindowTarget) -> ElementBounds: ...
 
     def activate(self, target: WindowTarget) -> None: ...
 
@@ -96,7 +109,7 @@ class WeChatVisualReceiveSpikeOptions:
     control_server_http_url: str
     message_region: NormalizedRegion | None
     title_region: NormalizedRegion | None
-    reply_mode: Literal["uia", "none"]
+    reply_mode: Literal["uia", "visual", "auto", "none"]
     confirmed: bool
     iterations: int
     artifact_directory: Path
@@ -211,9 +224,17 @@ def load_wechat_visual_receive_spike_options(
     )
 
     raw_reply_mode = (values.get("WECHAT_VISUAL_REPLY_MODE") or "uia").strip().lower()
-    if raw_reply_mode not in {"uia", "none"}:
-        raise ValueError("WECHAT_VISUAL_REPLY_MODE must be uia or none")
-    reply_mode: Literal["uia", "none"] = "none" if raw_reply_mode == "none" else "uia"
+    if raw_reply_mode not in {"uia", "visual", "auto", "none"}:
+        raise ValueError("WECHAT_VISUAL_REPLY_MODE must be uia, visual, auto, or none")
+    reply_mode: Literal["uia", "visual", "auto", "none"] = (
+        "none"
+        if raw_reply_mode == "none"
+        else (
+            "visual"
+            if raw_reply_mode == "visual"
+            else ("auto" if raw_reply_mode == "auto" else "uia")
+        )
+    )
 
     raw_identity_key = values.get("AGENT_IDENTITY_KEY")
     if not raw_identity_key:
@@ -344,11 +365,17 @@ async def run_wechat_visual_receive_spike(
                 if candidate_event.payload.external_message_id in seen_fingerprints:
                     stale_suppressed += 1
 
-            if options.reply_mode == "uia":
+            if options.reply_mode != "none":
                 await asyncio.to_thread(backend.activate, target)
                 if not await asyncio.to_thread(backend.is_foreground, target):
                     raise DesktopActionFailure("TARGET_WINDOW_NOT_FOREGROUND")
-                await asyncio.to_thread(backend.send_chat_text, target, reply_text)
+                await asyncio.to_thread(
+                    _send_spike_reply,
+                    backend,
+                    target,
+                    reply_text,
+                    options.reply_mode,
+                )
                 reply_sent = True
 
             seen_fingerprints.add(fingerprint)
@@ -376,6 +403,30 @@ async def run_wechat_visual_receive_spike(
         )
 
     return _build_report(started_at, now(), options, environment, tuple(runs), None)
+
+
+def _send_spike_reply(
+    backend: VisualSpikeBackend,
+    target: WindowTarget,
+    reply_text: str,
+    reply_mode: Literal["uia", "visual", "auto", "none"],
+) -> None:
+    if reply_mode in {"uia", "auto"}:
+        try:
+            backend.send_chat_text(target, reply_text)
+            return
+        except DesktopActionFailure as error:
+            if reply_mode == "uia" or error.code != "UI_ELEMENT_NOT_FOUND":
+                raise
+    processor = PillowImageProcessor()
+    window_png = backend.capture_window_png(target)
+    stats = processor.inspect_png(window_png)
+    if not stats.usable:
+        raise DesktopActionFailure("CAPTURE_IMAGE_BLANK")
+    layout = processor.detect_chat_layout(window_png)
+    bounds = backend.window_bounds(target)
+    point = compute_composer_click_point(bounds, layout)
+    backend.send_chat_text_at_point(target, point, reply_text)
 
 
 _TRANSIENT_VISUAL_ERRORS = frozenset(

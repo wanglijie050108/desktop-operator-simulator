@@ -20,18 +20,26 @@ from desktop_agent.wechat_ingress import (
 from desktop_agent.wechat_visual_source import (
     DEFAULT_MESSAGE_REGION,
     ControlServerVisualExtractor,
+    DetectedChatLayout,
     ExtractedVisualMessage,
     NormalizedRegion,
     PillowImageProcessor,
     VisualChatExtraction,
+    VisualWeChatReplyHelper,
     WeChatVisualMessageSource,
+    compute_composer_click_point,
+    extract_new_peer_messages,
     frame_changed,
     parse_normalized_region,
     parse_optional_message_region,
     parse_visual_extraction_json,
     validate_loopback_http_url,
 )
-from desktop_agent.windows_executor import DesktopActionFailure, WindowTarget
+from desktop_agent.windows_executor import (
+    DesktopActionFailure,
+    ElementBounds,
+    WindowTarget,
+)
 
 
 def _render_synthetic_wechat_png(
@@ -543,3 +551,123 @@ async def test_visual_source_feeds_wechat_message_pump_and_deduplicates() -> Non
 
     await pump.run(publish, stop_event)
     assert published == ["#助手 问AI：什么是零信任"]
+
+
+def test_extract_new_peer_messages_handles_scroll_repeats_and_wobble() -> None:
+    def msgs(*texts: str) -> list[ExtractedVisualMessage]:
+        return [ExtractedVisualMessage("peer", text, index) for index, text in enumerate(texts)]
+
+    # Scroll up with no new peer message: overlap is entire viewport -> [].
+    assert extract_new_peer_messages(["旧问题1", "旧问题2"], msgs("旧问题2")) == []
+    # Scroll up with 1 new message after overlap: returns only trailing new message.
+    assert [
+        m.text
+        for m in extract_new_peer_messages(["旧问题1", "旧问题2"], msgs("旧问题2", "新问题3"))
+    ] == ["新问题3"]
+    # Intentional duplicate message sent right after identical question -> emits 1 new copy!
+    assert [
+        m.text
+        for m in extract_new_peer_messages(
+            ["旧问题1", "重复问题"], msgs("旧问题1", "重复问题", "重复问题")
+        )
+    ] == ["重复问题"]
+    # OCR slight drift on older line, bottom anchor matches -> emits trailing new question.
+    assert [
+        m.text
+        for m in extract_new_peer_messages(
+            ["旧问题1", "基准问题"], msgs("旧问题 1 模糊", "基准问题", "最新问题")
+        )
+    ] == ["最新问题"]
+
+
+@pytest.mark.asyncio
+async def test_visual_source_incremental_skips_initial_and_ignores_scroll_shifts() -> None:
+    frame_1 = _render_layout_wechat_png(
+        1000, 800, sidebar_ratio=0.3, header_ratio=0.08, composer_ratio=0.80
+    )
+    frame_2 = _render_layout_wechat_png(
+        1000, 800, sidebar_ratio=0.3, header_ratio=0.08, composer_ratio=0.79
+    )
+    frame_3 = _render_layout_wechat_png(
+        1000, 800, sidebar_ratio=0.3, header_ratio=0.08, composer_ratio=0.81
+    )
+    backend = FakeVisualBackend([frame_1, frame_2, frame_3])
+    extractor = FakeVisualExtractor(
+        [
+            VisualChatExtraction(
+                conversation_title="测试好友",
+                messages=(ExtractedVisualMessage("peer", "#助手 问AI：启动前旧消息", 0),),
+            ),
+            VisualChatExtraction(
+                conversation_title="测试好友",
+                messages=(
+                    ExtractedVisualMessage("peer", "#助手 问AI：启动前旧消息", 0),
+                    ExtractedVisualMessage("peer", "#助手 问AI：真正的新指令", 1),
+                ),
+            ),
+            # Reply scrolled old baseline off top; only the already-seen instruction remains.
+            VisualChatExtraction(
+                conversation_title="测试好友",
+                messages=(
+                    ExtractedVisualMessage("peer", "#助手 问AI：真正的新指令", 0),
+                    ExtractedVisualMessage("self", "任务 ABCD1234 已完成\n回复内容", 1),
+                ),
+            ),
+        ]
+    )
+    source = WeChatVisualMessageSource(
+        backend,
+        extractor,
+        incremental_only=True,
+        skip_initial_messages=True,
+        clock=lambda: datetime(2026, 12, 4, 6, 0, tzinfo=UTC),
+    )
+
+    assert await source.poll() == ()
+    second = await source.poll()
+    assert [msg.content for msg in second] == ["#助手 问AI：真正的新指令"]
+    assert second[0].source_message_id == "visual-seq-1"
+    assert await source.poll() == ()
+
+
+def test_visual_reply_helper_verifies_title_and_computes_composer_point() -> None:
+    class FakeSyncExtractor:
+        def __init__(self, title: str | None) -> None:
+            self._title = title
+
+        def extract_sync(
+            self,
+            *,
+            message_png: bytes,
+            title_png: bytes | None = None,
+        ) -> VisualChatExtraction:
+            assert title_png is not None
+            return VisualChatExtraction(conversation_title=self._title, messages=())
+
+    png = _render_layout_wechat_png(
+        1000, 800, sidebar_ratio=0.30, header_ratio=0.08, composer_ratio=0.82
+    )
+    helper = VisualWeChatReplyHelper(FakeSyncExtractor("专用测试好友"))
+    title, layout = helper.inspect_and_read_title(png)
+    assert title == "专用测试好友"
+    assert layout.detected_bottom is True
+
+    point = helper.composer_click_point(ElementBounds(100, 200, 1000, 800), layout)
+    assert ElementBounds(400, 856, 690, 144).contains(point)
+    assert 740 <= point.x <= 760
+    assert 910 <= point.y <= 930
+
+    missing_title = VisualWeChatReplyHelper(FakeSyncExtractor(None))
+    with pytest.raises(DesktopActionFailure, match="CONVERSATION_TITLE_NOT_FOUND"):
+        missing_title.inspect_and_read_title(png)
+
+    no_bottom_layout = DetectedChatLayout(
+        message_region=DEFAULT_MESSAGE_REGION,
+        title_region=NormalizedRegion(0.27, 0.01, 0.85, 0.08),
+        detection_mode="auto_partial",
+        detected_left=True,
+        detected_top=True,
+        detected_bottom=False,
+    )
+    with pytest.raises(DesktopActionFailure, match="CHAT_INPUT_NOT_FOUND"):
+        compute_composer_click_point(ElementBounds(0, 0, 1000, 800), no_bottom_layout)

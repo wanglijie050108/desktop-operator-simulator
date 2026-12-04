@@ -916,3 +916,99 @@ def test_capture_window_png_handles_minimized_blank_and_rect_fallback(
     png_bytes = backend.capture_window_png(target)
     assert captured_boxes == [(100, 100, 500, 400)]
     assert png_bytes.startswith(b"\x89PNG")
+
+
+def test_send_chat_text_at_point_clicks_pastes_and_checks_foreground() -> None:
+    backend = backend_with_windows([FakeWindow(9, 90, "微信")], {90: r"C:\Weixin.exe"})
+    target = WindowTarget(9, 90, "weixin", "微信")
+    foreground_states = [True, True, True]
+    backend._win32gui = SimpleNamespace(
+        GetForegroundWindow=lambda: 9 if foreground_states.pop(0) else 999
+    )
+    backend._win32process = SimpleNamespace(GetWindowThreadProcessId=lambda _hwnd: (1, 90))
+    clicks: list[tuple[tuple[int, int], str]] = []
+    backend._mouse = SimpleNamespace(
+        click=lambda button, coords: clicks.append((coords, button)),
+    )
+    clipboard: list[str] = []
+    backend._win32clipboard = SimpleNamespace(
+        OpenClipboard=lambda: None,
+        EmptyClipboard=lambda: None,
+        SetClipboardText=lambda text, _fmt: clipboard.append(text),
+        CloseClipboard=lambda: None,
+    )
+    backend._win32con = SimpleNamespace(CF_UNICODETEXT=13)
+    keys: list[str] = []
+    backend._keyboard = SimpleNamespace(send_keys=lambda k, **_kw: keys.append(k))
+
+    backend.send_chat_text_at_point(target, ScreenPoint(600, 900), "视觉回复成功")
+    assert clicks == [((600, 900), "left")]
+    assert clipboard == ["视觉回复成功"]
+    assert keys == ["^v", "{ENTER}"]
+
+    backend._win32gui = SimpleNamespace(GetForegroundWindow=lambda: 999)
+    with pytest.raises(DesktopActionFailure, match="TARGET_WINDOW_MISMATCH"):
+        backend.send_chat_text_at_point(target, ScreenPoint(600, 900), "blocked")
+
+
+def test_activate_falls_back_to_win32_and_attach_thread_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window = FakeWindow(10, 100, "微信")
+    backend = backend_with_windows([window], {100: r"C:\Weixin.exe"})
+    target = WindowTarget(10, 100, "weixin", "微信")
+
+    fg_holder = {"hwnd": 777}
+    show_calls: list[tuple[int, int]] = []
+    top_calls: list[int] = []
+    set_fg_calls: list[int] = []
+
+    def on_set_fg(hwnd: int) -> None:
+        set_fg_calls.append(hwnd)
+        fg_holder["hwnd"] = hwnd
+
+    backend._win32gui = SimpleNamespace(
+        GetForegroundWindow=lambda: fg_holder["hwnd"],
+        IsIconic=lambda _hwnd: False,
+        ShowWindow=lambda hwnd, cmd: show_calls.append((hwnd, cmd)),
+        BringWindowToTop=lambda hwnd: top_calls.append(hwnd),
+        SetForegroundWindow=on_set_fg,
+    )
+    backend._win32process = SimpleNamespace(
+        GetWindowThreadProcessId=lambda hwnd: (500, 100 if hwnd == 10 else 999)
+    )
+
+    backend.activate(target)
+    assert show_calls == [(10, 5)]
+    assert top_calls == [10]
+    assert set_fg_calls == [10]
+    assert backend.is_foreground(target) is True
+
+    # Simulate Windows foreground lock requiring AttachThreadInput attach + detach
+    fg_holder["hwnd"] = 777
+    attach_calls: list[tuple[int, int, bool]] = []
+    attempt = {"count": 0}
+
+    def blocked_then_ok_set_fg(hwnd: int) -> None:
+        attempt["count"] += 1
+        if attempt["count"] >= 2:
+            fg_holder["hwnd"] = hwnd
+
+    def fake_attach(cur: int, fg: int, flag: bool) -> int:
+        attach_calls.append((cur, fg, flag))
+        return 1
+
+    backend._win32gui.SetForegroundWindow = blocked_then_ok_set_fg
+    monkeypatch.setattr(
+        ctypes,
+        "windll",
+        SimpleNamespace(
+            kernel32=SimpleNamespace(GetCurrentThreadId=lambda: 1234),
+            user32=SimpleNamespace(AttachThreadInput=fake_attach),
+        ),
+        raising=False,
+    )
+
+    backend.activate(target)
+    assert attach_calls == [(1234, 500, True), (1234, 500, False)]
+    assert backend.is_foreground(target) is True

@@ -115,7 +115,7 @@ describe("AI question workflow", () => {
     ]);
     expect(aiAdapter.requests).toHaveLength(1);
     expect(chatAdapter.requests[0]?.conversationId).toBe("conversation-hash");
-    expect(chatAdapter.requests[0]?.text).toContain("来源：fake-ai-fixture");
+    expect(chatAdapter.requests[0]?.text).toBe("零信任要求持续验证每次访问。");
 
     const taskId = tasks[0]?.id;
     const detailResponse = await app.inject({
@@ -146,6 +146,32 @@ describe("AI question workflow", () => {
     expect(app.aiQuestionWorkflow.listTasks()).toHaveLength(1);
     expect(aiAdapter.requests).toHaveLength(1);
     expect(chatAdapter.requests).toHaveLength(1);
+  });
+
+  it("formats Markdown answers into plain WeChat text without technical wrappers", async () => {
+    const aiAdapter = new FakeAiAdapter({
+      answer: "### 推荐\n- **款1**：轻量化\n- **款2**：长续航",
+      durationMs: 420,
+      source: "llm:hy4-flash",
+    });
+    const chatAdapter = new FakeChatReplyAdapter();
+    const app = await createTestApp(aiAdapter, chatAdapter);
+
+    const handled = await app.aiQuestionWorkflow.handleMessage(message("message-markdown"));
+    expect(handled.outcome).toBe("TASK_CREATED");
+
+    const reply = chatAdapter.requests[0]?.text ?? "";
+    expect(reply).toBe("推荐\n• 款1：轻量化\n• 款2：长续航");
+    expect(reply).not.toContain("任务 ");
+    expect(reply).not.toContain("来源：");
+    expect(reply).not.toContain("耗时：");
+
+    const stored = app.aiQuestionWorkflow.listTasks()[0];
+    expect(stored?.result).toStrictEqual({
+      answer: "### 推荐\n- **款1**：轻量化\n- **款2**：长续航",
+      durationMs: 420,
+      source: "llm:hy4-flash",
+    });
   });
 
   it.each([

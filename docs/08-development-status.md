@@ -81,8 +81,8 @@
   `WM_GETOBJECT(OBJID_CLIENT)=0`，窗口未注册 UIA 提供程序；开启
   讲述人后仍无变化。当前更像账号级限制，而非版本不足。按 ADR-011 未采用写
   `Weixin.dll` 内存的热激活方案。20 轮接收实机未执行，不能用模拟结果替代。
-- **验证**：`npm run check:python` PASSED，**341 passed / 2 skipped**，覆盖率
-  **91.05%**，`mypy src tests` 0 错误（注：UIA 微信接收 20 轮因上述空壳限制仍 BLOCKED，但下文视觉兜底接收链路已取得实机 20/20 通过证据）；真实 Windows 业务窗口与购物站点闭环仍 **NOT_EXECUTED**。
+- **验证**：`npm run check:python` PASSED，**349 passed / 2 skipped**，覆盖率
+  **90.71%**，`mypy src tests` 0 错误（注：UIA 微信接收 20 轮因上述空壳限制仍 BLOCKED，但下文视觉兜底接收与视觉自动回复闭环已取得实机 20/20 接收、2/2 视觉收发与单轮端到端 AI 问答通过证据）；真实 Windows 购物站点闭环仍 **NOT_EXECUTED**。
 
 ## 微信视觉接收链路（2026-12-04，已通过自适应布局与真实微信 4.x 20/20 实机验收）
 
@@ -109,7 +109,11 @@
 - **实机验证通过（真实 Windows 11 + 微信 4.x + 腾讯云 Token Plan `hy4-flash`）**：
   - **预检**：`apps/desktop-agent-python/data/artifacts/desktop-agent/reports/wechat-visual-inspect-20261204-090034004101.json`（`1298×1537`、`layoutMode: "auto_dividers"`、`messageRegion: [0.3606, 0.0755, 0.99, 0.8484]`、`usable: true`、`nonBlackRatio: 1.0`）。
   - **2 轮试跑**：`wechat-visual-receive-spike-20261204-091157157993.json`（`2/2` 通过，`error_counts: {}`）。
-  - **正式 20 轮验收**：`apps/desktop-agent-python/data/artifacts/desktop-agent/reports/wechat-visual-receive-spike-20261204-092416782515.json`（**`20/20`（100%）通过**、`reply_mode: "none"`、`error_counts: {}`、全部 20 轮去重拦截命中 `dedupe_suppressed: true`，报告不含明文会话名与聊天正文）。联合“视觉接收 → Control Server → UIA 自动回复”的完整端到端实机演练待下一阶段执行。
+  - **正式 20 轮接收验收**：`apps/desktop-agent-python/data/artifacts/desktop-agent/reports/wechat-visual-receive-spike-20261204-092416782515.json`（**`20/20`（100%）通过**、`reply_mode: "none"`、`error_counts: {}`、全部 20 轮去重拦截命中 `dedupe_suppressed: true`，报告不含明文会话名与聊天正文）。
+- **微信视觉收发完整闭环（2026-12-04，代码、跨进程闭环集成与真实微信 4.x 联调通过）**：
+  - **Control Server 直连问答与纯文本回复**：新增 `OpenAiAiQuestionAdapter`（受 `AI_QUESTION_PROVIDER=llm` 门控）、`ENABLE_DESKTOP_CHAT_REPLY=true` 与 `domain/chat-reply-format.ts`（`formatChatPlainText` 去除技术头尾并转微信纯文本，任务状态/来源/耗时仍保留在数据库与管理台）。
+  - **Python 滚动防重放、视觉回复与 Win32 前台激活**：`WeChatVisualMessageSource` 新增 `incremental_only=True`/`skip_initial_messages=True`（跳过启动前历史、忽略自我回复上滚导致的旧气泡重现）；`VisualWeChatReplyHelper` + `windows_executor.py` 支持 `AGENT_WECHAT_SEND_MODE=uia|visual|auto`（视觉核验顶部会话标题防串线 + 布局定位输入框坐标发送）；`windows_backend.py` `activate()` 补齐 Win32 `ShowWindow`/`BringWindowToTop`/`SetForegroundWindow` 与 `AttachThreadInput` 前台锁回退，解决微信 4.2.x `WM_GETOBJECT=0` 下 UIA `set_focus()` 无法切前台的问题；新增 `wechat_identity.py`（`npm run helper:wechat-ids`）。
+  - **实机与跨进程集成证据**：真实微信 4.x `reply_mode="visual"` 2 轮收发回执 **`2/2`（100%）通过**（`wechat-visual-receive-spike-20261204-104927695927.json`，两轮 `reply_sent: true`、`error_counts: {}`）；真实微信 4.x 端到端 `#助手 问AI：...` 自动识别、调用 Token Plan `hy4-flash` 解答并切回微信自动发送回复实测通过（无前缀聊天静默忽略）；跨进程闭环回归 `npm run test:integration:m2:visual-closed-loop`（`test/contracts` 10 通过、`@hos/control-server` **456 通过**、`desktop-agent-python` **349 通过 / 2 跳过**）全绿。20 轮视觉收+视觉发持久验收与排版精简后的二次实机复核待后续补测。
 
 ## 腾讯云 Token Plan API 接入与实时模型冒烟（2026-12-04）
 
@@ -128,8 +132,9 @@
   交付文档），pywinauto Desktop Agent 迁移分支已合并进 main、代码层完成并通过 Windows
   质量门与 CI；M0 记事本基础操作已取得 20 轮 20/20 实机证据、鼠标动作已取得 20 轮 19/20
   实机证据；微信 4.x 发送与已发送消息读回已取得 20 轮 20/20 实机证据，微信 4.x 视觉兜底接收
-  已取得 20 轮 20/20 实机证据（`reply_mode=none`）；UIA 微信接收仍受 `WM_GETOBJECT=0` 阻塞，
-  “视觉接收+自动回复”全链路联合演练、AI 页面真实 20 轮与 M3 真实购物站点仍未验证**。
+  已取得 20 轮 20/20（`reply_mode=none`）及 2 轮 2/2（`reply_mode=visual`）实机证据，
+  真实微信 4.x 端到端 AI 问答自动回复闭环已单轮联调通过；UIA 微信接收仍受 `WM_GETOBJECT=0` 阻塞，
+  20 轮视觉收发联合验收、AI 页面真实 20 轮与 M3 真实购物站点仍未验证**。
 - 当前可运行能力：Control Server、SQLite、Agent WebSocket 与 Python Desktop Agent
   占位进程可联合运行；Fake AI、商品和聊天适配器可完成消息到回复的模拟闭环；Vue
   管理台提供任务监控、执行节点、统计看板三视图，可取消、可手动恢复中断/失败
@@ -171,7 +176,7 @@
 - 当前统计与演示能力：成功率/耗时分位/错误分布报表端点与看板（含夹具声明）；
   断网可用的离线测试夹具页（六场景，明确标注“测试夹具”）；安装手册、用户手册、
   设计说明和答辩演示脚本齐备。
-- 当前不可运行能力：端到端真实“微信视觉接收→任务执行→微信回复”联合演练、真实 AI 页面 20 轮问答与 M3 真实购物站点商品搜索。微信发送与已发送消息读回已于 2026-11-17 取得 20/20 实机证据（文件传输助手），微信视觉兜底接收已于 2026-12-04 取得 20/20 实机证据（`reply_mode="none"`）；Windows 基础输入/剪贴板/截图已在记事本取得 20/20、鼠标 19/20 实机证据。
+- 当前不可运行能力：M3 真实购物站点商品搜索、真实 AI 页面 20 轮问答与微信视觉收+视觉发 20 轮持久统计。微信发送与已发送消息读回已于 2026-11-17 取得 20/20 实机证据（文件传输助手），微信视觉兜底接收已取得 20/20（`reply_mode="none"`）与 2/2（`reply_mode="visual"`）实机证据并单轮联调通过微信 `#助手 问AI` 全链路；Windows 基础输入/剪贴板/截图已在记事本取得 20/20、鼠标 19/20 实机证据。
 - 当前验收范围：Node/Python 单元与契约测试、临时 SQLite、跨进程注册、心跳、服务
   重启重连、紧急停止，以及 M1 两小时持续连接（7,200,000 ms，2026-11-30 PASSED）；
   M2/M3 策略、去重、固定工作流、失败/取消和各 20 次

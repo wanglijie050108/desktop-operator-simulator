@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { createAiPageAdapter } from "./adapters/ai-page-adapter-factory.js";
 import type { AiQuestionAdapter } from "./adapters/ai-question-adapter.js";
+import { OpenAiAiQuestionAdapter } from "./adapters/openai-ai-question-adapter.js";
 import {
   OpenAiVisionChatExtractor,
   type VisionChatExtractor,
@@ -20,7 +21,11 @@ if (process.env.HOS_DISABLE_DOTENV !== "1") {
 try {
   const config = loadServerConfig();
   const aiAdapter: AiQuestionAdapter | undefined =
-    config.aiPage === undefined ? undefined : createAiPageAdapter(config.aiPage);
+    config.aiLlm !== undefined
+      ? new OpenAiAiQuestionAdapter(config.aiLlm)
+      : config.aiPage !== undefined
+        ? createAiPageAdapter(config.aiPage)
+        : undefined;
   const visionExtractor: VisionChatExtractor | undefined =
     config.vision === undefined ? undefined : new OpenAiVisionChatExtractor(config.vision);
   const app = await buildApp({
@@ -33,6 +38,7 @@ try {
     artifactRetentionDays: config.artifactRetentionDays,
     commandPrefix: config.commandPrefix,
     databasePath: config.databasePath,
+    enableDesktopChatReply: config.enableDesktopChatReply,
     heartbeatIntervalMs: config.heartbeatIntervalMs,
     logger: true,
     reaperIntervalMs: config.reaperIntervalMs,

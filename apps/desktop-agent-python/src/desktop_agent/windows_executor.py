@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from threading import Event, Lock
-from typing import Protocol
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from .execution import CommandExecutionResult, DesktopActionExecutor
 from .observation import (
@@ -138,6 +138,23 @@ class WindowsBackend(Protocol):
     def release_inputs(self) -> None: ...
 
 
+@runtime_checkable
+class VisualWeChatBackendProtocol(Protocol):
+    def capture_window_png(self, target: WindowTarget) -> bytes: ...
+
+    def send_chat_text_at_point(
+        self, target: WindowTarget, point: ScreenPoint, text: str
+    ) -> None: ...
+
+
+class VisualWeChatReplyProtocol(Protocol):
+    def detect_layout(self, window_png: bytes) -> Any: ...
+
+    def inspect_and_read_title(self, window_png: bytes) -> tuple[str, Any]: ...
+
+    def composer_click_point(self, bounds: ElementBounds, layout: Any) -> ScreenPoint: ...
+
+
 class DesktopActionFailure(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -155,7 +172,11 @@ class WindowsDesktopActionExecutor(DesktopActionExecutor):
         coordinate_mouse_profile: DisplayProfile | None = None,
         excluded_observation_processes: frozenset[str] | None = None,
         conversation_identifier: Callable[[str], str] | None = None,
+        wechat_send_mode: Literal["uia", "visual", "auto"] = "uia",
+        visual_reply_helper: VisualWeChatReplyProtocol | None = None,
     ) -> None:
+        if wechat_send_mode not in {"uia", "visual", "auto"}:
+            raise ValueError("wechat_send_mode must be uia, visual, or auto")
         if not allowed_processes:
             raise ValueError("At least one allowed process must be configured")
         invalid_processes = [
@@ -182,6 +203,8 @@ class WindowsDesktopActionExecutor(DesktopActionExecutor):
         # Maps a conversation title to the same HMAC id the ingress path reported. Without
         # it, WECHAT_SEND_TEXT cannot prove it is replying to the originating conversation.
         self._conversation_identifier = conversation_identifier
+        self._wechat_send_mode: Literal["uia", "visual", "auto"] = wechat_send_mode
+        self._visual_reply_helper = visual_reply_helper
         # Applications whose accessibility provider stalls traversal are filtered by process
         # name before any UIA call is made against their windows.
         self._excluded_observation_processes = normalize_excluded_processes(
@@ -262,11 +285,12 @@ class WindowsDesktopActionExecutor(DesktopActionExecutor):
                 # A reply that cannot be tied to the originating conversation must not be
                 # sent: the open window may be a different chat.
                 raise DesktopActionFailure("CONVERSATION_VERIFICATION_UNAVAILABLE")
-            title = self._backend.read_conversation_title(target)
+
+            title, cached_layout = self._resolve_conversation_title(target)
             if identifier(title) != command.arguments.conversation_id:
                 raise DesktopActionFailure("CONVERSATION_MISMATCH")
             _raise_if_cancelled(cancellation)
-            self._backend.send_chat_text(target, command.arguments.text)
+            self._send_wechat_reply(target, command.arguments.text, cached_layout, cancellation)
             with self._state_lock:
                 self._active_target = target
             return CommandExecutionResult.succeeded()
@@ -481,6 +505,48 @@ class WindowsDesktopActionExecutor(DesktopActionExecutor):
         )
         return CommandExecutionResult.succeeded()
 
+    def _resolve_conversation_title(self, target: WindowTarget) -> tuple[str, Any | None]:
+        if self._wechat_send_mode in {"uia", "auto"}:
+            try:
+                return (self._backend.read_conversation_title(target), None)
+            except DesktopActionFailure as error:
+                if self._wechat_send_mode == "uia" or error.code != "CONVERSATION_TITLE_NOT_FOUND":
+                    raise
+        if self._visual_reply_helper is None or not isinstance(
+            self._backend, VisualWeChatBackendProtocol
+        ):
+            raise DesktopActionFailure("CONVERSATION_TITLE_NOT_FOUND")
+        window_png = self._backend.capture_window_png(target)
+        return self._visual_reply_helper.inspect_and_read_title(window_png)
+
+    def _send_wechat_reply(
+        self,
+        target: WindowTarget,
+        text: str,
+        cached_layout: Any | None,
+        cancellation: Event,
+    ) -> None:
+        if self._wechat_send_mode in {"uia", "auto"}:
+            try:
+                self._backend.send_chat_text(target, text)
+                return
+            except DesktopActionFailure as error:
+                if self._wechat_send_mode == "uia" or error.code != "UI_ELEMENT_NOT_FOUND":
+                    raise
+        if self._visual_reply_helper is None or not isinstance(
+            self._backend, VisualWeChatBackendProtocol
+        ):
+            raise DesktopActionFailure("UI_ELEMENT_NOT_FOUND")
+        layout = (
+            cached_layout
+            if cached_layout is not None
+            else self._visual_reply_helper.detect_layout(self._backend.capture_window_png(target))
+        )
+        bounds = self._backend.window_bounds(target)
+        point = self._visual_reply_helper.composer_click_point(bounds, layout)
+        _raise_if_cancelled(cancellation)
+        self._backend.send_chat_text_at_point(target, point, text)
+
 
 def create_windows_executor(
     *,
@@ -489,6 +555,8 @@ def create_windows_executor(
     wechat_process_name: str = "Weixin.exe",
     coordinate_mouse_profile: DisplayProfile | None = None,
     conversation_identifier: Callable[[str], str] | None = None,
+    wechat_send_mode: Literal["uia", "visual", "auto"] = "uia",
+    visual_reply_helper: VisualWeChatReplyProtocol | None = None,
 ) -> WindowsDesktopActionExecutor:
     from .windows_backend import PywinautoWindowsBackend
 
@@ -499,6 +567,8 @@ def create_windows_executor(
         wechat_process_name=wechat_process_name,
         coordinate_mouse_profile=coordinate_mouse_profile,
         conversation_identifier=conversation_identifier,
+        wechat_send_mode=wechat_send_mode,
+        visual_reply_helper=visual_reply_helper,
     )
 
 

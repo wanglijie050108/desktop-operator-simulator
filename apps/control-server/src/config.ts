@@ -1,3 +1,7 @@
+import {
+  loadOpenAiAiQuestionConfig,
+  type OpenAiAiQuestionConfig,
+} from "./adapters/openai-ai-question-adapter.js";
 import { loadVisionConfig, type VisionChatConfig } from "./adapters/vision-chat-extractor.js";
 
 const DEFAULT_HOST = "127.0.0.1";
@@ -17,6 +21,7 @@ export interface AiPageConfig {
 }
 
 export interface ServerConfig {
+  aiLlm?: OpenAiAiQuestionConfig;
   aiPage?: AiPageConfig;
   allowedShoppingDomains: string[];
   artifactCleanupIntervalMs: number;
@@ -25,6 +30,7 @@ export interface ServerConfig {
   artifactRetentionDays: number;
   commandPrefix: string;
   databasePath: string;
+  enableDesktopChatReply: boolean;
   heartbeatIntervalMs: number;
   host: string;
   port: number;
@@ -141,9 +147,16 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
     throw new Error("TASK_REAPER_INTERVAL_MS must be at least 1000");
   }
 
+  const aiLlm = loadOpenAiAiQuestionConfig(environment);
   const aiPage = loadAiPageConfig(environment);
+  const enableDesktopChatReply = readOptionalBoolean(
+    environment.ENABLE_DESKTOP_CHAT_REPLY,
+    false,
+    "ENABLE_DESKTOP_CHAT_REPLY",
+  );
   const vision = loadVisionConfig(environment);
   return {
+    ...(aiLlm === undefined ? {} : { aiLlm }),
     ...(aiPage === undefined ? {} : { aiPage }),
     allowedShoppingDomains: [...new Set(allowedShoppingDomains)],
     artifactCleanupIntervalMs,
@@ -152,6 +165,7 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
     artifactRetentionDays,
     commandPrefix,
     databasePath,
+    enableDesktopChatReply,
     heartbeatIntervalMs,
     host,
     port,

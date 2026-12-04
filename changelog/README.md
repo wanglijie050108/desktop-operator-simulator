@@ -14,6 +14,7 @@
 
 当前记录：
 
+- `2026-12-04-wechat-visual-closed-loop.md`：打通微信视觉收发完整闭环——新增 `OpenAiAiQuestionAdapter`（`AI_QUESTION_PROVIDER=llm`）、`ENABLE_DESKTOP_CHAT_REPLY`、微信纯文本去 Markdown 格式化、滚动增量防重放、视觉标题核验+坐标回复（`AGENT_WECHAT_SEND_MODE=visual|auto`）与 Win32 `SetForegroundWindow`/`AttachThreadInput` 前台激活回退；通过全仓库校验、跨进程闭环集成、真实微信 2/2 视觉收发（`reply_mode=visual`）与实时 `#助手 问AI` 闭环联调。
 - `2026-12-04-wechat-visual-receive-live-20-of-20.md`：微信视觉接收实机适配与正式 **20/20** 验收通过——实现无固定比例的窗口分隔线自动检测（`detect_chat_layout`）、最小化/空矩形截图保护与 Win32 回退、Token Plan `hy4-flash` 超时/提示词加固，并在真实微信 4.x 单聊窗口取得预检 `auto_dividers`、2/2 试跑及 **20/20（100%）** 实机验收证据（`reply_mode=none`）。
 - `2026-12-04-token-plan-api-integration.md`：核对腾讯云 Token Plan（`/plan/v3` + `hy4-flash`）、更新用户级 `NO_PROXY`、为 Control Server 增加 `.env` 自动加载与 `.env.example` 并完成真实 API 实时冒烟。
 - `2026-12-04-visual-wechat-receive.md`：落地微信/聊天窗口截图 + 多模态视觉接收链路（Control Server 视觉提取端点、Python 帧差门控视觉源、只读预检与 20 轮 Spike、跨进程集成测试）并修复 ESLint 忽略 `data/`；真实窗口实测 NOT_EXECUTED。

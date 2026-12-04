@@ -51,6 +51,14 @@ def _create_wechat_pump(options: AgentOptions, read_event: asyncio.Event) -> Age
             expected_conversation=options.wechat_visual_expected_conversation,
             message_region=options.wechat_visual_message_region,
             title_region=options.wechat_visual_title_region,
+            ignored_content_prefixes=(
+                "任务 ",
+                "无法识别该指令。",
+                "该指令包含本助手不支持的操作",
+                "【HOS-VACK】",
+            ),
+            incremental_only=True,
+            skip_initial_messages=True,
         )
     else:
         source = WeChatUiAMessageSource(backend, process_name=options.wechat_process_name)
@@ -68,6 +76,13 @@ async def run() -> None:
     conversation_identifier = (
         partial(identity_hasher.identifier, "conversation") if identity_hasher is not None else None
     )
+    visual_reply_helper = None
+    if options.wechat_send_mode in {"visual", "auto"}:
+        from .wechat_visual_source import ControlServerVisualExtractor, VisualWeChatReplyHelper
+
+        visual_reply_helper = VisualWeChatReplyHelper(
+            ControlServerVisualExtractor(options.control_server_http_url)
+        )
     executor = (
         create_windows_executor(
             allowed_processes=options.allowed_processes,
@@ -75,6 +90,8 @@ async def run() -> None:
             wechat_process_name=options.wechat_process_name,
             coordinate_mouse_profile=options.coordinate_mouse_profile,
             conversation_identifier=conversation_identifier,
+            wechat_send_mode=options.wechat_send_mode,
+            visual_reply_helper=visual_reply_helper,
         )
         if options.windows_automation_enabled
         else PlaceholderDesktopActionExecutor()

@@ -97,6 +97,7 @@ class AgentOptions:
     wechat_ingress_enabled: bool = False
     wechat_ingress_mode: Literal["uia", "visual"] = "uia"
     wechat_send_enabled: bool = False
+    wechat_send_mode: Literal["uia", "visual", "auto"] = "uia"
     wechat_process_name: str = "Weixin.exe"
     control_server_http_url: str = DEFAULT_SERVER_HTTP_URL
     wechat_visual_expected_conversation: str | None = None
@@ -154,6 +155,8 @@ class AgentOptions:
             )
         if self.wechat_ingress_mode not in {"uia", "visual"}:
             raise ValueError("AGENT_WECHAT_INGRESS_MODE must be uia or visual")
+        if self.wechat_send_mode not in {"uia", "visual", "auto"}:
+            raise ValueError("AGENT_WECHAT_SEND_MODE must be uia, visual, or auto")
         validate_loopback_http_url(self.control_server_http_url)
 
     @classmethod
@@ -185,6 +188,14 @@ class AgentOptions:
             "AGENT_WECHAT_SEND_ENABLED",
             values.get("AGENT_WECHAT_SEND_ENABLED"),
             default=False,
+        )
+        raw_send_mode = (values.get("AGENT_WECHAT_SEND_MODE") or "uia").strip().lower()
+        if raw_send_mode not in {"uia", "visual", "auto"}:
+            raise ValueError("AGENT_WECHAT_SEND_MODE must be uia, visual, or auto")
+        wechat_send_mode: Literal["uia", "visual", "auto"] = (
+            "visual"
+            if raw_send_mode == "visual"
+            else ("auto" if raw_send_mode == "auto" else "uia")
         )
         wechat_process_name = values.get("AGENT_WECHAT_PROCESS", "Weixin.exe")
         control_server_http_url = validate_loopback_http_url(
@@ -247,6 +258,7 @@ class AgentOptions:
             wechat_ingress_enabled=wechat_ingress_enabled,
             wechat_ingress_mode=wechat_ingress_mode,
             wechat_send_enabled=wechat_send_enabled,
+            wechat_send_mode=wechat_send_mode,
             wechat_process_name=wechat_process_name,
             control_server_http_url=control_server_http_url,
             wechat_visual_expected_conversation=wechat_visual_expected_conversation,

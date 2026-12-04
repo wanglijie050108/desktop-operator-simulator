@@ -12,6 +12,7 @@ describe("server configuration", () => {
       artifactRetentionDays: 7,
       commandPrefix: "#助手",
       databasePath: "./data/automation.db",
+      enableDesktopChatReply: false,
       heartbeatIntervalMs: 5_000,
       host: "127.0.0.1",
       port: 7070,
@@ -188,5 +189,30 @@ describe("server configuration", () => {
       defaultTimeoutMs: 45_000,
       model: "qwen-vl-plus",
     });
+  });
+
+  it("loads opt-in desktop chat reply and LLM AI question provider flags", () => {
+    const defaults = loadServerConfig({});
+    expect(defaults.enableDesktopChatReply).toBe(false);
+    expect(defaults.aiLlm).toBeUndefined();
+
+    const enabled = loadServerConfig({
+      AI_QUESTION_PROVIDER: "llm",
+      ENABLE_DESKTOP_CHAT_REPLY: "true",
+      LLM_API_BASE: "https://llm.example/plan/v3",
+      LLM_API_KEY: "secret",
+      LLM_MODEL: "hy4-flash",
+    });
+    expect(enabled.enableDesktopChatReply).toBe(true);
+    expect(enabled.aiLlm).toStrictEqual({
+      apiBase: "https://llm.example/plan/v3",
+      apiKey: "secret",
+      model: "hy4-flash",
+      timeoutMs: 45_000,
+    });
+
+    expect(() => loadServerConfig({ ENABLE_DESKTOP_CHAT_REPLY: "maybe" })).toThrow(
+      "ENABLE_DESKTOP_CHAT_REPLY must be true or false",
+    );
   });
 });

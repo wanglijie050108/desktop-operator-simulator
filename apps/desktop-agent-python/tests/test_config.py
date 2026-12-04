@@ -229,6 +229,7 @@ def test_visual_wechat_ingress_options_parse_and_reject_non_loopback() -> None:
             "AGENT_ALLOWED_PROCESSES": "Weixin.exe",
             "AGENT_WECHAT_INGRESS_ENABLED": "true",
             "AGENT_WECHAT_INGRESS_MODE": "visual",
+            "AGENT_WECHAT_SEND_MODE": "auto",
             "AGENT_IDENTITY_KEY": "a" * 64,
             "CONTROL_SERVER_HTTP_URL": "http://localhost:7071/",
             "AGENT_WECHAT_VISUAL_CONVERSATION": "专用测试好友",
@@ -238,12 +239,16 @@ def test_visual_wechat_ingress_options_parse_and_reject_non_loopback() -> None:
     )
 
     assert options.wechat_ingress_mode == "visual"
+    assert options.wechat_send_mode == "auto"
     assert options.control_server_http_url == "http://localhost:7071"
     assert options.wechat_visual_expected_conversation == "专用测试好友"
     assert options.wechat_visual_title_region is None
 
     with pytest.raises(ValueError, match="AGENT_WECHAT_INGRESS_MODE"):
         AgentOptions.from_environment({"AGENT_WECHAT_INGRESS_MODE": "ocr"})
+
+    with pytest.raises(ValueError, match="AGENT_WECHAT_SEND_MODE"):
+        AgentOptions.from_environment({"AGENT_WECHAT_SEND_MODE": "mouse"})
 
     with pytest.raises(ValueError, match="loopback"):
         AgentOptions.from_environment({"CONTROL_SERVER_HTTP_URL": "http://192.168.1.50:7070"})
