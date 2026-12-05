@@ -215,4 +215,58 @@ describe("server configuration", () => {
       "ENABLE_DESKTOP_CHAT_REPLY must be true or false",
     );
   });
+
+  it("keeps shopping adapter disabled when SHOPPING_SITE and SHOPPING_URL are absent", () => {
+    expect(loadServerConfig({}).shopping).toBeUndefined();
+    expect(loadServerConfig({ SHOPPING_SITE: "  ", SHOPPING_URL: "  " }).shopping).toBeUndefined();
+  });
+
+  it("parses shopping site configuration with defaults and overrides", () => {
+    expect(loadServerConfig({ SHOPPING_SITE: "SUNING" }).shopping).toStrictEqual({
+      adapterVersion: "shopping-suning-playwright-v1",
+      bypassProxy: true,
+      headless: true,
+      maxCandidates: 30,
+      profileDir: "./data/browser-profile/shopping",
+      site: "suning",
+      timeoutMs: 60_000,
+      url: "https://www.suning.com/",
+    });
+
+    expect(
+      loadServerConfig({
+        SHOPPING_ADAPTER_VERSION: "shopping-fixture-v1",
+        SHOPPING_BYPASS_PROXY: "false",
+        SHOPPING_HEADLESS: "false",
+        SHOPPING_MAX_CANDIDATES: "20",
+        SHOPPING_PROFILE_DIR: "./data/profiles/shop",
+        SHOPPING_TIMEOUT_MS: "45000",
+        SHOPPING_URL: "http://127.0.0.1:4100/shopping",
+      }).shopping,
+    ).toStrictEqual({
+      adapterVersion: "shopping-fixture-v1",
+      bypassProxy: false,
+      headless: false,
+      maxCandidates: 20,
+      profileDir: "./data/profiles/shop",
+      site: "suning",
+      timeoutMs: 45_000,
+      url: "http://127.0.0.1:4100/shopping",
+    });
+  });
+
+  it.each([
+    [{ SHOPPING_SITE: "unknown-site" }, "SHOPPING_SITE"],
+    [{ SHOPPING_URL: "ftp://example.com" }, "http or https"],
+    [{ SHOPPING_URL: "not-a-url" }, "absolute URL"],
+    [{ SHOPPING_URL: "https://user:pass@www.suning.com/" }, "credentials"],
+    [{ SHOPPING_PROFILE_DIR: " ", SHOPPING_SITE: "suning" }, "SHOPPING_PROFILE_DIR"],
+    [{ SHOPPING_HEADLESS: "yes", SHOPPING_SITE: "suning" }, "SHOPPING_HEADLESS"],
+    [{ SHOPPING_BYPASS_PROXY: "no", SHOPPING_SITE: "suning" }, "SHOPPING_BYPASS_PROXY"],
+    [{ SHOPPING_TIMEOUT_MS: "120000", SHOPPING_SITE: "suning" }, "between 1 and 119999"],
+    [{ SHOPPING_MAX_CANDIDATES: "101", SHOPPING_SITE: "suning" }, "between 1 and 100"],
+    [{ SHOPPING_ADAPTER_VERSION: " ", SHOPPING_SITE: "suning" }, "SHOPPING_ADAPTER_VERSION"],
+  ])("rejects invalid shopping configuration", (environment, message) => {
+    expect(() => loadServerConfig(environment)).toThrow(message);
+  });
 });

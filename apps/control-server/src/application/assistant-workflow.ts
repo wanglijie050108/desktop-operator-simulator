@@ -42,6 +42,7 @@ export class AssistantWorkflow {
 
   public async handleMessage(message: ChatMessageReceived): Promise<MessageHandlingResult> {
     if (!this.options.inboundMessages.insert(message)) {
+      this.options.logger.info({ outcome: "DUPLICATE" }, "Inbound chat message deduplicated");
       return { outcome: "DUPLICATE" };
     }
 
@@ -50,7 +51,17 @@ export class AssistantWorkflow {
       message.payload.content,
     );
     if (aiDecision.accepted) {
-      return this.options.aiQuestionWorkflow.handleAcceptedMessage(message, aiDecision.question);
+      const result = await this.options.aiQuestionWorkflow.handleAcceptedMessage(
+        message,
+        aiDecision.question,
+      );
+      if (result.outcome === "TASK_CREATED") {
+        this.options.logger.info(
+          { outcome: "TASK_CREATED", taskId: result.taskId, type: "AI_QUESTION" },
+          "Inbound chat message created task",
+        );
+      }
+      return result;
     }
     if (aiDecision.code !== "COMMAND_UNSUPPORTED") {
       return this.ignore(message, aiDecision.code);
@@ -61,16 +72,30 @@ export class AssistantWorkflow {
       this.options.commandPrefix,
     );
     if (productDecision.accepted) {
-      return this.options.productSearchWorkflow.handleAcceptedMessage(
+      const result = await this.options.productSearchWorkflow.handleAcceptedMessage(
         message,
         productDecision.request,
       );
+      if (result.outcome === "TASK_CREATED") {
+        this.options.logger.info(
+          { outcome: "TASK_CREATED", taskId: result.taskId, type: "PRODUCT_SEARCH" },
+          "Inbound chat message created task",
+        );
+      }
+      return result;
     }
     if (productDecision.code === "INVALID_ARGUMENTS") {
-      return this.options.productSearchWorkflow.handleIncompleteMessage(
+      const result = await this.options.productSearchWorkflow.handleIncompleteMessage(
         message,
         productDecision.missingFields ?? [],
       );
+      if (result.outcome === "TASK_CREATED") {
+        this.options.logger.info(
+          { outcome: "TASK_CREATED", taskId: result.taskId, type: "PRODUCT_SEARCH" },
+          "Inbound chat message created task",
+        );
+      }
+      return result;
     }
     return this.ignore(message, productDecision.code);
   }
@@ -84,6 +109,7 @@ export class AssistantWorkflow {
     message: ChatMessageReceived,
     reason: CommandRejectionCode,
   ): Promise<MessageHandlingResult> {
+    this.options.logger.info({ outcome: "IGNORED", reason }, "Inbound chat message ignored");
     const notice = buildCommandNotice(reason, this.options.commandPrefix);
     if (notice !== null) {
       await this.sendNotice(message.payload.conversationId, notice, reason);

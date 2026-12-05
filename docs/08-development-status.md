@@ -1,6 +1,6 @@
 # 开发状态
 
-最后更新：2026-12-04
+最后更新：2026-12-05
 
 本文记录仓库当前已实现和未实现的事实状态。实施顺序与验收标准仍以
 [`04-implementation-plan.md`](04-implementation-plan.md) 和
@@ -124,7 +124,21 @@
 - **自动 `.env` 加载与隔离**：`apps/control-server/src/server.ts` 启动时通过 Node 24 内置 `process.loadEnvFile` 自动读取仓库根目录 gitignored `.env`（可用 `HOS_DISABLE_DOTENV=1` 禁用，跨进程集成测试默认禁用以保持隔离）；新增模板 [`.env.example`](../.env.example)。
 - **真实模型实时冒烟通过（合成测试输入，非真实站点；真实微信视觉接收已另见上节 20/20 通过）**：
   - `OpenAiLlmDecisionAdapter` 经真实 Token Plan `hy4-flash`（2,806 ms）返回结构化 `MOUSE_CLICK` 提议并通过五重 `validateProposal` 校验。
-  - 真实 Control Server 进程自动加载 `.env` 后，Python `ControlServerVisualExtractor` 对合成中文聊天气泡截图调用 `/api/v1/vision/chat-extract`，经真实 `hy4-flash` 准确区分左侧 `peer` 与右侧 `self` 气泡。真实购物站点决策闭环仍未执行。
+  - 真实 Control Server 进程自动加载 `.env` 后，Python `ControlServerVisualExtractor` 对合成中文聊天气泡截图调用 `/api/v1/vision/chat-extract`，经真实 `hy4-flash` 准确区分左侧 `peer` 与右侧 `self` 气泡。真实购物站点决策闭环（方案 B）仍未执行。
+
+## 购物站点 Playwright 接入与真站验证（2026-12-04，代码、夹具闭环与苏宁真站 20/20 验证通过）
+
+- **可插拔站点架构与严格解析边界**：
+  - 新增 `adapters/shopping-site-profile.ts`（`ShoppingSiteProfile`、`normalizeRawShoppingCard`、`parseShoppingPrice`、`normalizeProductUrl`、`parseShoppingRating`），首期支持免登录低风控站点 **`suning`（苏宁易购）**，严格保留 `https:` 链接与 `ALLOWED_SHOPPING_DOMAINS` 允许域名门控，价格/字段解析不依赖 LLM。
+  - 新增 `adapters/shopping-page-driver.ts`（`PlaywrightShoppingPageDriver`）：纯定位器交互（无 `page.evaluate`），支持默认无头模式（`SHOPPING_HEADLESS=true`，避免遮挡微信视觉截图）与可选演示窗口模式（`SHOPPING_HEADLESS=false` 固定于左上角）、默认直连绕过本地代理（`SHOPPING_BYPASS_PROXY=true`，规避宿主机 `HTTP_PROXY=127.0.0.1:7890` 导致国内站点断连）、等待价格文本实际渲染（防止空 `.def-price` 节点抢跑）及滚动懒加载触发、以及 `.no-result-tips` 空结果识别和 `LOGIN_REQUIRED` / `CAPTCHA_REQUIRED` 失败关闭检测。
+  - 新增 `adapters/shopping-playwright-adapter.ts`（`PlaywrightProductSearchAdapter`，实现 `ProductSearchAdapter` 的 `open`/`search`/`extract`/`close`）与 `adapters/shopping-adapter-factory.ts`（`createShoppingProductAdapter`）；在 `config.ts` / `server.ts` / `.env.example` 完成 `SHOPPING_*` 环境变量接线与优雅关闭（默认未配置时保持 `UnavailableProductSearchAdapter` 失败关闭，不影响方案 B 决策循环接缝）。
+- **离线夹具、20 轮查询测试与跨进程微信闭环**：
+  - 新增离线购物夹具 [`tests/fixtures/shopping-page-fixture.html`](../tests/fixtures/shopping-page-fixture.html)（明确标注“测试夹具 · 非真实购物站点”，覆盖 6 类目 36 件商品、空结果与 `?blocking=login|captcha`）、`npm run test:spike:m3:shopping`（[`tests/integration/shopping-site-spike.mjs`](../tests/integration/shopping-site-spike.mjs)）与 `npm run test:integration:m3:visual-shopping-closed-loop`（[`tests/integration/visual-wechat-shopping-closed-loop.mjs`](../tests/integration/visual-wechat-shopping-closed-loop.mjs)）。
+  - **离线夹具 20 轮**：`SHOPPING_FIXTURE=1 npm run test:spike:m3:shopping` **`20/20`（100%）通过**（`budgetViolations: 0`、`durationP95Ms: 862`）。
+  - **跨进程微信视觉购物闭环**：`npm run test:integration:m3:visual-shopping-closed-loop` **PASSED**（视觉增量接收 `#助手 搜索 200元以内的无线鼠标，选3款，优先静音` → 真实 Playwright 检索夹具站 → 预算硬过滤与排名 → 视觉核验会话标题 → 发送 3 款比较回复，`state: "SUCCEEDED"`、`productsReturned: 3`、`repliesSent: 1`）。
+  - **苏宁易购真站 20 轮验证**：`SHOPPING_SITE=suning` + `ALLOWED_SHOPPING_DOMAINS=suning.com` 实测 **`20/20`（100%）通过**（报告 `data/artifacts/reports/shopping-site-spike-20261204-133122.819Z.json`，覆盖 20 个不同日用数码关键词；`blockedByAuth: false`、`budgetViolations: 0`、`errorCounts: {}`、均值 `3,291 ms`、P50 `3,098 ms`、P95 `4,257 ms`、最大 `6,612 ms`）；抽样 100 条真实提取候选（`candidateAudit.sampleCount: 100`）全部通过结构校验（`structurallyValidCount: 100`，`rating: null` 按既定规则参与降级比较）。
+  - **手机微信真机到苏宁自动回发实测（2026-12-05）**：手机端发送的自然检索指令触发真实微信 4.x 视觉接收 → Control Server Playwright 检索苏宁易购 → 预算过滤与排名 → 视觉核验标题并自动切回微信发送 3 款商品对比回复（任务 `665E2BFB` 蓝牙耳机、`5FA66202` 无线鼠标均 `SUCCEEDED`，返回 `https://product.suning.com/...` 真实商品链接，价格均 `<= ¥300.00`；注：本机代理 `127.0.0.1:7890` 开启全局代理时直点 `product.suning.com` 会受本地代理断连，需将 `*.suning.com` 设为直连或使用手机端打开）。同步修复了实机联调发现的四项问题：宽回复气泡误触 `72%` 水平分隔线阈值导致底部新消息被裁（改为 `90%` + `bot_clusters[-1]`）、Agent 重启后 `visual-seq-*` 撞库被判 `DUPLICATE`（改为 `visual-<session_id>-seq-<n>`）、Windows 控制台 `Ctrl+C` 与防 QuickEdit 冻结保护，以及自然中文指令（`搜索一下...`、`给我N款/N个推荐的结果`）和 `AssistantWorkflow` 入站结构化日志。
+  - **仍待人工复核/实机联调项**：100 条真站候选的**人工逐条语义核对**、登录/验证码人工恢复后的继续执行实机，以及 AI 问答与商品查询在单窗口稳定性下的多轮连续交互复测。
 
 ## 当前结论
 
@@ -133,8 +147,9 @@
   质量门与 CI；M0 记事本基础操作已取得 20 轮 20/20 实机证据、鼠标动作已取得 20 轮 19/20
   实机证据；微信 4.x 发送与已发送消息读回已取得 20 轮 20/20 实机证据，微信 4.x 视觉兜底接收
   已取得 20 轮 20/20（`reply_mode=none`）及 2 轮 2/2（`reply_mode=visual`）实机证据，
-  真实微信 4.x 端到端 AI 问答自动回复闭环已单轮联调通过；UIA 微信接收仍受 `WM_GETOBJECT=0` 阻塞，
-  20 轮视觉收发联合验收、AI 页面真实 20 轮与 M3 真实购物站点仍未验证**。
+  真实微信 4.x 端到端 AI 问答自动回复闭环与手机微信→苏宁易购真站比价自动回发闭环均已实机打通；
+  M3 苏宁易购 Playwright 购物搜索已取得 20 轮 20/20 真站通过与跨进程视觉微信购物闭环集成通过；
+  UIA 微信接收仍受 `WM_GETOBJECT=0` 阻塞，20 轮视觉收发联合验收、AI 页面真实 20 轮、100 候选人工标注核对与两秒急停/8 小时稳定性待补测**。
 - 当前可运行能力：Control Server、SQLite、Agent WebSocket 与 Python Desktop Agent
   占位进程可联合运行；Fake AI、商品和聊天适配器可完成消息到回复的模拟闭环；Vue
   管理台提供任务监控、执行节点、统计看板三视图，可取消、可手动恢复中断/失败
@@ -176,7 +191,7 @@
 - 当前统计与演示能力：成功率/耗时分位/错误分布报表端点与看板（含夹具声明）；
   断网可用的离线测试夹具页（六场景，明确标注“测试夹具”）；安装手册、用户手册、
   设计说明和答辩演示脚本齐备。
-- 当前不可运行能力：M3 真实购物站点商品搜索、真实 AI 页面 20 轮问答与微信视觉收+视觉发 20 轮持久统计。微信发送与已发送消息读回已于 2026-11-17 取得 20/20 实机证据（文件传输助手），微信视觉兜底接收已取得 20/20（`reply_mode="none"`）与 2/2（`reply_mode="visual"`）实机证据并单轮联调通过微信 `#助手 问AI` 全链路；Windows 基础输入/剪贴板/截图已在记事本取得 20/20、鼠标 19/20 实机证据。
+- 当前不可运行能力：真实 AI 页面 20 轮问答、微信视觉收+视觉发 20 轮持久统计、以及 100 条购物候选人工逐条标注核对与多开微信弹窗清理后的连续多轮稳定性复测。M3 苏宁易购 Playwright 搜索适配器已实现并取得 20/20（100%）真站查询、离线夹具闭环以及真实微信 4.x→苏宁搜货→自动回发实机（`665E2BFB`、`5FA66202`）通过证据；微信发送与已发送消息读回已于 2026-11-17 取得 20/20 实机证据（文件传输助手），微信视觉兜底接收已取得 20/20（`reply_mode="none"`）与 2/2（`reply_mode="visual"`）实机证据并单轮联调通过微信 `#助手 问AI` 全链路；Windows 基础输入/剪贴板/截图已在记事本取得 20/20、鼠标 19/20 实机证据。
 - 当前验收范围：Node/Python 单元与契约测试、临时 SQLite、跨进程注册、心跳、服务
   重启重连、紧急停止，以及 M1 两小时持续连接（7,200,000 ms，2026-11-30 PASSED）；
   M2/M3 策略、去重、固定工作流、失败/取消和各 20 次
@@ -459,7 +474,7 @@
   fail-closed（未注入输入）；报告与逐轮诊断见"Python Desktop Agent 迁移"小节。
   第二次独立 20 轮重复仍待执行。
 - [ ] AI 页面 Playwright 问答（Spike C）。
-- [ ] 购物网站搜索与商品提取（Spike C）。
+- [x] 购物网站搜索与商品提取（Spike C — 苏宁易购 `suning` 20/20 通过，P95 4,257 ms，0 预算越界）。
 - [ ] Windows 实机、分辨率、DPI、软件版本记录（已取得部分证据：Spike A 报告给出系统
   build、Python/pywinauto 版本、分辨率与 DPI；目标应用与站点版本仍未冻结）。
 - [ ] 三条 PoC 路径的 20 次重复运行和成功率统计（已完成 1 条：Windows 基础操作 20/20；
@@ -497,13 +512,13 @@
 - [ ] 登录失效后的人工恢复与继续执行。
 - [ ] 目标 Windows、微信和 AI 页面标准问答连续 20 次成功率验证。
 
-### M3：剩余真实集成与验收（未验证）
+### M3：真实集成与验收（部分完成）
 
-- [ ] 冻结目标购物站点、允许域名、版本和专用测试账号。
-- [ ] 目标购物站点 Playwright 搜索与字段抽取 Adapter。
-- [ ] 登录或验证码人工处理后的继续执行入口。
-- [ ] 使用 100 个人工标注候选验证字段抽取准确率不低于 95%。
-- [ ] 在目标站点执行 20 个查询并验证成功率不低于 90%。
+- [x] 冻结目标购物站点、允许域名（`suning` / `suning.com`，免登录无支付测试需求；`rating: null`）。
+- [x] 目标购物站点 Playwright 搜索与字段抽取 Adapter（`PlaywrightShoppingPageDriver` + `PlaywrightProductSearchAdapter` + 离线夹具 + 跨进程视觉微信闭环）。
+- [ ] 登录或验证码人工处理后的继续执行入口（代码已实现遇登录/验证码转 `WAITING_FOR_HUMAN`，真实人工接管复跑未演练）。
+- [ ] 使用 100 个人工标注候选验证字段抽取准确率不低于 95%（真站 100 条候选已导出并全部通过结构校验，待人工逐条标注核对）。
+- [x] 在目标站点执行 20 个查询并验证成功率不低于 90%（苏宁易购实机 20/20 = 100%，P95 4,257 ms，0 预算越界）。
 
 ### M4：剩余真实环境项（未验证）
 

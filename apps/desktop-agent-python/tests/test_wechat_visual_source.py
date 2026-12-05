@@ -626,8 +626,51 @@ async def test_visual_source_incremental_skips_initial_and_ignores_scroll_shifts
     assert await source.poll() == ()
     second = await source.poll()
     assert [msg.content for msg in second] == ["#助手 问AI：真正的新指令"]
-    assert second[0].source_message_id == "visual-seq-1"
+    assert second[0].source_message_id is not None
+    assert second[0].source_message_id.startswith("visual-")
+    assert second[0].source_message_id.endswith("-seq-1")
     assert await source.poll() == ()
+
+
+@pytest.mark.asyncio
+async def test_visual_source_generates_distinct_ids_across_restarts() -> None:
+    frame_a = _render_synthetic_wechat_png(include_second_bubble=False)
+    frame_b = _render_synthetic_wechat_png(include_second_bubble=True)
+    hasher = IdentityHasher(b"b" * 32)
+    observed = datetime(2026, 12, 4, 6, 0, tzinfo=UTC)
+
+    async def _run_once() -> str:
+        backend = FakeVisualBackend([frame_a, frame_b])
+        extractor = FakeVisualExtractor(
+            [
+                VisualChatExtraction(
+                    conversation_title="测试好友",
+                    messages=(ExtractedVisualMessage("peer", "#助手 问AI：旧消息", 0),),
+                ),
+                VisualChatExtraction(
+                    conversation_title="测试好友",
+                    messages=(
+                        ExtractedVisualMessage("peer", "#助手 问AI：旧消息", 0),
+                        ExtractedVisualMessage("peer", "#助手 搜索 300元以内的无线鼠标，选3款", 1),
+                    ),
+                ),
+            ]
+        )
+        source = WeChatVisualMessageSource(
+            backend,
+            extractor,
+            incremental_only=True,
+            skip_initial_messages=True,
+            clock=lambda: observed,
+        )
+        assert await source.poll() == ()
+        emitted = await source.poll()
+        assert len(emitted) == 1
+        return hasher.message_fingerprint(emitted[0])
+
+    first_run_fp = await _run_once()
+    second_run_fp = await _run_once()
+    assert first_run_fp != second_run_fp
 
 
 def test_visual_reply_helper_verifies_title_and_computes_composer_point() -> None:
@@ -671,3 +714,39 @@ def test_visual_reply_helper_verifies_title_and_computes_composer_point() -> Non
     )
     with pytest.raises(DesktopActionFailure, match="CHAT_INPUT_NOT_FOUND"):
         compute_composer_click_point(ElementBounds(0, 0, 1000, 800), no_bottom_layout)
+
+
+def test_detect_chat_layout_ignores_wide_bubble_edges_above_composer() -> None:
+    from PIL import Image, ImageDraw
+
+    width, height = 1000, 800
+    chat_left = 360
+    header_y = round(height * 0.08)
+    composer_y = round(height * 0.88)
+
+    img = Image.new("RGB", (width, height), (245, 245, 245))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, chat_left, height), fill=(238, 238, 238))
+    draw.rectangle((chat_left, 0, chat_left + 1, height), fill=(220, 220, 220))
+    draw.rectangle((chat_left + 2, header_y, width, header_y + 1), fill=(220, 220, 220))
+    # Wide 78% green reply bubble near y=0.58 that previously fooled the 72% threshold.
+    pane_w = width - chat_left
+    draw.rectangle(
+        (
+            chat_left + round(pane_w * 0.08),
+            round(height * 0.50),
+            chat_left + round(pane_w * 0.86),
+            round(height * 0.62),
+        ),
+        fill=(149, 236, 105),
+    )
+    draw.rectangle((chat_left + 2, composer_y, width, height), fill=(250, 250, 250))
+    draw.rectangle((chat_left + 2, composer_y, width, composer_y + 1), fill=(215, 215, 215))
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    layout = PillowImageProcessor().detect_chat_layout(buf.getvalue())
+
+    assert layout.detection_mode == "auto_dividers"
+    assert layout.detected_bottom is True
+    assert 0.86 <= layout.message_region.bottom <= 0.90

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>购物站点搜索夹具 · 非真实购物站点</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      body {
+        margin: 0;
+        background: #f5f6f8;
+        color: #1f2328;
+      }
+      .fixture-banner {
+        padding: 8px 16px;
+        background: #b42318;
+        color: #fff;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      header {
+        background: #fff;
+        border-bottom: 1px solid #d0d7de;
+        padding: 16px 24px;
+      }
+      .search-bar {
+        max-width: 960px;
+        margin: 0 auto;
+        display: flex;
+        gap: 10px;
+      }
+      #searchKeywords {
+        flex: 1;
+        padding: 10px 12px;
+        border: 2px solid #f60;
+        border-radius: 6px;
+        font-size: 15px;
+      }
+      #searchSubmit {
+        padding: 10px 22px;
+        border: none;
+        border-radius: 6px;
+        background: #f60;
+        color: #fff;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      main {
+        max-width: 1120px;
+        margin: 24px auto;
+        padding: 0 20px;
+      }
+      #blockingNotice {
+        display: none;
+        margin: 20px 0;
+        padding: 16px;
+        background: #fff8c5;
+        border: 1px solid #d4a72c;
+        border-radius: 8px;
+      }
+      .no-result-tips {
+        display: none;
+        padding: 20px;
+        background: #fff;
+        border: 1px solid #d0d7de;
+        border-radius: 8px;
+      }
+      ul.general {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+        gap: 16px;
+      }
+      li.item-wrap {
+        background: #fff;
+        border: 1px solid #d0d7de;
+        border-radius: 8px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .price-box .def-price {
+        color: #e4393c;
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .title-selling-point a {
+        color: #1f2328;
+        text-decoration: none;
+        font-size: 14px;
+        line-height: 1.4;
+      }
+      .sell-point {
+        display: block;
+        color: #656d76;
+        font-size: 12px;
+        margin-top: 4px;
+      }
+      .info-evaluate a,
+      .store-stock a {
+        color: #57606a;
+        font-size: 12px;
+        text-decoration: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="fixture-banner">测试夹具 · 非真实购物站点</div>
+    <header>
+      <div class="search-bar">
+        <input id="searchKeywords" type="text" placeholder="搜索商品关键词" />
+        <input id="searchSubmit" type="button" value="搜索" />
+      </div>
+    </header>
+    <main>
+      <div id="blockingNotice"></div>
+      <div class="no-result-tips" id="noResultTips">没有找到相关商品，请更换关键词重试。</div>
+      <div id="product-list">
+        <ul class="general" id="cardsGrid"></ul>
+      </div>
+    </main>
+    <script>
+      const CATALOG = [
+        // 无线鼠标
+        { id: "1001", category: "无线鼠标", title: "罗技 M330 静音无线鼠标 办公便携", sellPoint: "静音微动 24个月续航", price: 129.0, sales: "2.5万+评价", shop: "苏宁自营" },
+        { id: "1002", category: "无线鼠标", title: "联想小新 M3 无线蓝牙双模静音鼠标 暮霭灰", sellPoint: "静音三通道 轻音办公", price: 69.0, sales: "600+评价", shop: "苏宁自营" },
+        { id: "1003", category: "无线鼠标", title: "雷柏 MT750S 多模无线办公鼠标 静音人体工学", sellPoint: "静音滚轮 跨屏办公", price: 169.0, sales: "1.2万+评价", shop: "雷柏旗舰店" },
+        { id: "1004", category: "无线鼠标", title: "小米无线鼠标 Lite3 轻音办公光电便携", sellPoint: "轻音点击 便携办公", price: 39.0, sales: "8000+评价", shop: "小米官方旗舰店" },
+        { id: "1005", category: "无线鼠标", title: "罗技 MX Master 3S 无线蓝牙静音旗舰鼠标", sellPoint: "旗舰静音 电磁滚轮", price: 599.0, sales: "5万+评价", shop: "罗技官方旗舰店" },
+        { id: "1006", category: "无线鼠标", title: "华为无线鼠标 星闪静音办公版", sellPoint: "星闪低延迟 静音按键", price: 199.0, sales: "3200+评价", shop: "华为自营旗舰店" },
+
+        // 蓝牙耳机
+        { id: "2001", category: "蓝牙耳机", title: "漫步者 X1 真无线蓝牙耳机 通话降噪半入耳式", sellPoint: "蓝牙5.3 通话降噪", price: 97.0, sales: "1.8万+评价", shop: "苏宁自营" },
+        { id: "2002", category: "蓝牙耳机", title: "小米 Buds 4 主动降噪真无线蓝牙耳机", sellPoint: "主动降噪 30小时续航", price: 299.0, sales: "4.1万+评价", shop: "小米官方旗舰店" },
+        { id: "2003", category: "蓝牙耳机", title: "华为 FreeBuds SE 2 蓝牙耳机 长续航轻巧", sellPoint: "40小时续航 快充", price: 179.0, sales: "3.3万+评价", shop: "苏宁自营" },
+        { id: "2004", category: "蓝牙耳机", title: "索尼 WF-C700N 降噪真无线蓝牙耳机", sellPoint: "数字降噪 轻量舒适", price: 549.0, sales: "6000+评价", shop: "索尼旗舰店" },
+        { id: "2005", category: "蓝牙耳机", title: "漫步者 Lolli3 ANC 主动降噪蓝牙耳机", sellPoint: "自适应降噪 空间音频", price: 249.0, sales: "9500+评价", shop: "漫步者旗舰店" },
+        { id: "2006", category: "蓝牙耳机", title: "倍思 Bowie M2s 主动降噪真无线蓝牙耳机", sellPoint: "48dB降噪 低延迟", price: 139.0, sales: "1.1万+评价", shop: "倍思官方旗舰店" },
+
+        // 机械键盘
+        { id: "3001", category: "机械键盘", title: "雷柏 V500PRO 机械键盘 104键青轴有线办公", sellPoint: "全键无冲 双色注塑", price: 134.8, sales: "2.1万+评价", shop: "苏宁自营" },
+        { id: "3002", category: "机械键盘", title: "爱国者 A68 三模热插拔机械键盘 蓝牙无线", sellPoint: "三模热插拔 PBT键帽", price: 109.0, sales: "1500+评价", shop: "苏宁自营" },
+        { id: "3003", category: "机械键盘", title: "樱桃 MX3.0S 机械键盘 茶轴静音办公电竞", sellPoint: "德国原厂轴 铝合金底座", price: 429.0, sales: "3.0万+评价", shop: "樱桃官方旗舰店" },
+        { id: "3004", category: "机械键盘", title: "京造 K2 无线蓝牙机械键盘 84键红轴", sellPoint: "Mac/Win双系统", price: 249.0, sales: "9000+评价", shop: "苏宁自营" },
+        { id: "3005", category: "机械键盘", title: "达尔优 EK815 机械键盘 108键白光红轴", sellPoint: "轻音红轴 办公游戏", price: 159.0, sales: "5400+评价", shop: "达尔优旗舰店" },
+        { id: "3006", category: "机械键盘", title: "罗技 K845 机械键盘 背光茶轴铝面板", sellPoint: "舒适茶轴 坚固机身", price: 279.0, sales: "1.4万+评价", shop: "罗技官方旗舰店" },
+
+        // 保温杯
+        { id: "4001", category: "保温杯", title: "苏泊尔 不锈钢保温杯 500ml 便携水杯", sellPoint: "316L内胆 长效保温", price: 59.0, sales: "4.5万+评价", shop: "苏宁自营" },
+        { id: "4002", category: "保温杯", title: "爱仕达 纯钛内胆保温杯 420ml 随行水杯", sellPoint: "纯钛内胆 轻盈便携", price: 119.0, sales: "3000+评价", shop: "苏宁自营" },
+        { id: "4003", category: "保温杯", title: "虎牌 Tiger 真空保温保冷便携水杯 400ml", sellPoint: "轻量便携 长效保温", price: 229.0, sales: "8200+评价", shop: "虎牌旗舰店" },
+        { id: "4004", category: "保温杯", title: "膳魔师 316不锈钢保温杯 500ml 商务款", sellPoint: "弹盖直饮 24h保温", price: 168.0, sales: "2.8万+评价", shop: "膳魔师官方旗舰店" },
+        { id: "4005", category: "保温杯", title: "富光 便携车载保温杯 480ml 简约黑", sellPoint: "防漏锁扣 车载便携", price: 45.0, sales: "6.2万+评价", shop: "富光旗舰店" },
+        { id: "4006", category: "保温杯", title: "象印 不锈钢真空保温杯 480ml 轻量款", sellPoint: "超轻设计 一键开盖", price: 269.0, sales: "1.9万+评价", shop: "苏宁自营" },
+
+        // 台灯
+        { id: "5001", category: "台灯", title: "雷士照明 国AA级护眼台灯 学生学习阅读灯", sellPoint: "国AA护眼 无频闪", price: 129.0, sales: "3.4万+评价", shop: "苏宁自营" },
+        { id: "5002", category: "台灯", title: "小米 米家台灯 Lite 护眼阅读学习灯", sellPoint: "无蓝光危害 多角度调节", price: 79.0, sales: "5.1万+评价", shop: "小米官方旗舰店" },
+        { id: "5003", category: "台灯", title: "松下 致巡 国AA级护眼LED学习台灯", sellPoint: "自动调光 广域照明", price: 249.0, sales: "1.6万+评价", shop: "松下照明旗舰店" },
+        { id: "5004", category: "台灯", title: "欧普照明 充电式折叠护眼小台灯", sellPoint: "充插两用 轻巧便携", price: 59.0, sales: "2.2万+评价", shop: "苏宁自营" },
+        { id: "5005", category: "台灯", title: "明基 MindDuo 亲子共读护眼台灯", sellPoint: "入座自动亮灯 宽广照明", price: 1699.0, sales: "4000+评价", shop: "明基官方旗舰店" },
+        { id: "5006", category: "台灯", title: "飞利浦 轩坦 国AA级护眼台灯 学习专用", sellPoint: "减蓝光 无重影", price: 199.0, sales: "8800+评价", shop: "飞利浦照明旗舰店" },
+
+        // 充电宝
+        { id: "6001", category: "充电宝", title: "罗马仕 20000毫安快充充电宝 双向快充", sellPoint: "大容量 可上飞机", price: 79.0, sales: "8.9万+评价", shop: "苏宁自营" },
+        { id: "6002", category: "充电宝", title: "小米充电宝 10000mAh 33W自带线快充", sellPoint: "自带Type-C线 轻量便携", price: 119.0, sales: "6.4万+评价", shop: "小米官方旗舰店" },
+        { id: "6003", category: "充电宝", title: "安克 Anker 磁吸无线快充充电宝 10000mAh", sellPoint: "强力磁吸 低温快充", price: 189.0, sales: "1.5万+评价", shop: "安克旗舰店" },
+        { id: "6004", category: "充电宝", title: "倍思 20000mAh 65W笔记本快充充电宝", sellPoint: "65W大功率 笔记本可用", price: 219.0, sales: "2.7万+评价", shop: "苏宁自营" },
+        { id: "6005", category: "充电宝", title: "品胜 10000毫安超薄便携充电宝", sellPoint: "超薄机身 多口输出", price: 59.0, sales: "3.1万+评价", shop: "品胜旗舰店" },
+        { id: "6006", category: "充电宝", title: "酷态科 10号超级电能棒 150W快充充电宝", sellPoint: "数显屏幕 极速快充", price: 199.0, sales: "9200+评价", shop: "酷态科官方旗舰店" }
+      ];
+
+      const params = new URLSearchParams(window.location.search);
+      const blocking = params.get("blocking");
+      const blockingNotice = document.getElementById("blockingNotice");
+      if (blocking === "login") {
+        blockingNotice.style.display = "block";
+        blockingNotice.innerHTML =
+          '<div class="login-form"><input name="username" placeholder="请输入手机号登录" /></div>';
+      } else if (blocking === "captcha") {
+        blockingNotice.style.display = "block";
+        blockingNotice.innerHTML = '<div class="nc-container">请完成安全验证</div>';
+      }
+
+      const input = document.getElementById("searchKeywords");
+      const submit = document.getElementById("searchSubmit");
+      const grid = document.getElementById("cardsGrid");
+      const noResultTips = document.getElementById("noResultTips");
+
+      function renderResults(query) {
+        const clean = query.trim().toLowerCase();
+        grid.innerHTML = "";
+        if (clean === "") {
+          noResultTips.style.display = "none";
+          return;
+        }
+        const matched = CATALOG.filter(
+          (item) =>
+            item.category.toLowerCase().includes(clean) ||
+            item.title.toLowerCase().includes(clean) ||
+            clean.includes(item.category.toLowerCase()),
+        );
+        if (matched.length === 0) {
+          noResultTips.style.display = "block";
+          return;
+        }
+        noResultTips.style.display = "none";
+        for (const item of matched) {
+          const li = document.createElement("li");
+          li.className = "item-wrap";
+          const href = `https://product.suning.fixture.test/0000000000/${item.id}.html`;
+          li.innerHTML = `
+            <div class="img-block"><a href="${href}">商品图</a></div>
+            <div class="price-box"><span class="def-price">¥${item.price.toFixed(2)}</span></div>
+            <div class="title-selling-point">
+              <a href="${href}">${item.title}<span class="sell-point">${item.sellPoint}</span></a>
+            </div>
+            <div class="info-evaluate"><a href="${href}">${item.sales}</a></div>
+            <div class="store-stock"><a href="${href}">${item.shop}</a></div>
+          `;
+          grid.appendChild(li);
+        }
+      }
+
+      submit.addEventListener("click", () => {
+        setTimeout(() => renderResults(input.value), 60);
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          setTimeout(() => renderResults(input.value), 60);
+        }
+      });
+    </script>
+  </body>
+</html>

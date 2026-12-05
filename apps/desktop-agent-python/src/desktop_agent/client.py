@@ -108,6 +108,7 @@ class AgentClient:
         welcome = parse_server_message(raw_welcome)
         if not isinstance(welcome, ServerWelcome):
             raise ValueError("First server message must be server.welcome")
+        self._log("Connected and registered with Control Server.")
 
         commands: asyncio.Queue[DesktopCommand] = asyncio.Queue()
         receive_task = asyncio.create_task(

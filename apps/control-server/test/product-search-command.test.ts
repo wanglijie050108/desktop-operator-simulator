@@ -22,6 +22,24 @@ describe("product search command parser", () => {
         query: "机械键盘",
       },
     ],
+    [
+      "#助手 搜索一下300元以内蓝牙耳机，给我三款，优先降噪",
+      {
+        candidateCount: 3,
+        maxPrice: 300,
+        preferences: ["降噪"],
+        query: "蓝牙耳机",
+      },
+    ],
+    [
+      "#助手 搜索一下300元以内降噪耳机，给我三个推荐的结果",
+      {
+        candidateCount: 3,
+        maxPrice: 300,
+        preferences: [],
+        query: "降噪耳机",
+      },
+    ],
   ])("parses a complete shopping command", (content, request) => {
     expect(parseProductSearchCommand(content, "#助手")).toStrictEqual({
       accepted: true,

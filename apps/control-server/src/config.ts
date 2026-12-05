@@ -2,6 +2,12 @@ import {
   loadOpenAiAiQuestionConfig,
   type OpenAiAiQuestionConfig,
 } from "./adapters/openai-ai-question-adapter.js";
+import {
+  getShoppingSiteProfile,
+  isSupportedShoppingSite,
+  SUPPORTED_SHOPPING_SITES,
+  type ShoppingSiteId,
+} from "./adapters/shopping-site-profile.js";
 import { loadVisionConfig, type VisionChatConfig } from "./adapters/vision-chat-extractor.js";
 
 const DEFAULT_HOST = "127.0.0.1";
@@ -11,11 +17,27 @@ const DEFAULT_AI_PAGE_PROFILE_DIR = "./data/browser-profile/ai";
 const DEFAULT_AI_PAGE_TIMEOUT_MS = 60_000;
 const MAXIMUM_AI_PAGE_TIMEOUT_MS = 89_999;
 const DEFAULT_AI_PAGE_ADAPTER_VERSION = "ai-page-playwright-v1";
+const DEFAULT_SHOPPING_PROFILE_DIR = "./data/browser-profile/shopping";
+const DEFAULT_SHOPPING_TIMEOUT_MS = 60_000;
+const MAXIMUM_SHOPPING_TIMEOUT_MS = 119_999;
+const DEFAULT_SHOPPING_MAX_CANDIDATES = 30;
+const MAXIMUM_SHOPPING_CANDIDATES = 100;
 
 export interface AiPageConfig {
   adapterVersion: string;
   headless: boolean;
   profileDir: string;
+  timeoutMs: number;
+  url: string;
+}
+
+export interface ShoppingSiteConfig {
+  adapterVersion: string;
+  bypassProxy: boolean;
+  headless: boolean;
+  maxCandidates: number;
+  profileDir: string;
+  site: ShoppingSiteId;
   timeoutMs: number;
   url: string;
 }
@@ -35,6 +57,7 @@ export interface ServerConfig {
   host: string;
   port: number;
   reaperIntervalMs: number;
+  shopping?: ShoppingSiteConfig;
   trustedSenderIds: string[];
   vision?: VisionChatConfig;
 }
@@ -149,6 +172,7 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
 
   const aiLlm = loadOpenAiAiQuestionConfig(environment);
   const aiPage = loadAiPageConfig(environment);
+  const shopping = loadShoppingConfig(environment);
   const enableDesktopChatReply = readOptionalBoolean(
     environment.ENABLE_DESKTOP_CHAT_REPLY,
     false,
@@ -170,6 +194,7 @@ export function loadServerConfig(environment: NodeJS.ProcessEnv = process.env): 
     host,
     port,
     reaperIntervalMs,
+    ...(shopping === undefined ? {} : { shopping }),
     trustedSenderIds: [...new Set(trustedSenderIds)],
     ...(vision === undefined ? {} : { vision }),
   };
@@ -226,6 +251,92 @@ function loadAiPageConfig(environment: NodeJS.ProcessEnv): AiPageConfig | undefi
     profileDir,
     timeoutMs,
     url: url.toString(),
+  };
+}
+
+function loadShoppingConfig(environment: NodeJS.ProcessEnv): ShoppingSiteConfig | undefined {
+  const rawSite = environment.SHOPPING_SITE?.trim().toLowerCase();
+  const rawUrl = environment.SHOPPING_URL?.trim();
+  const hasSite = rawSite !== undefined && rawSite !== "";
+  const hasUrl = rawUrl !== undefined && rawUrl !== "";
+  if (!hasSite && !hasUrl) {
+    return undefined;
+  }
+
+  let site: ShoppingSiteId = "suning";
+  if (hasSite) {
+    if (!isSupportedShoppingSite(rawSite)) {
+      throw new Error(`SHOPPING_SITE must be one of: ${SUPPORTED_SHOPPING_SITES.join(", ")}`);
+    }
+    site = rawSite;
+  }
+
+  const profile = getShoppingSiteProfile(site);
+  const entryUrl = hasUrl ? rawUrl : profile.defaultEntryUrl;
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(entryUrl);
+  } catch {
+    throw new Error("SHOPPING_URL must be an absolute URL");
+  }
+  if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+    throw new Error("SHOPPING_URL must use http or https");
+  }
+  if (parsedUrl.username.length > 0 || parsedUrl.password.length > 0) {
+    throw new Error("SHOPPING_URL must not contain credentials");
+  }
+
+  const rawProfileDir = environment.SHOPPING_PROFILE_DIR;
+  const profileDir =
+    rawProfileDir === undefined ? DEFAULT_SHOPPING_PROFILE_DIR : rawProfileDir.trim();
+  if (profileDir.length === 0) {
+    throw new Error("SHOPPING_PROFILE_DIR must not be empty");
+  }
+
+  const headless = readOptionalBoolean(environment.SHOPPING_HEADLESS, true, "SHOPPING_HEADLESS");
+  const bypassProxy = readOptionalBoolean(
+    environment.SHOPPING_BYPASS_PROXY,
+    true,
+    "SHOPPING_BYPASS_PROXY",
+  );
+  const timeoutMs = readOptionalInteger(
+    environment.SHOPPING_TIMEOUT_MS,
+    DEFAULT_SHOPPING_TIMEOUT_MS,
+    "SHOPPING_TIMEOUT_MS",
+  );
+  if (timeoutMs < 1 || timeoutMs > MAXIMUM_SHOPPING_TIMEOUT_MS) {
+    throw new Error(
+      `SHOPPING_TIMEOUT_MS must be between 1 and ${String(MAXIMUM_SHOPPING_TIMEOUT_MS)}`,
+    );
+  }
+
+  const maxCandidates = readOptionalInteger(
+    environment.SHOPPING_MAX_CANDIDATES,
+    DEFAULT_SHOPPING_MAX_CANDIDATES,
+    "SHOPPING_MAX_CANDIDATES",
+  );
+  if (maxCandidates < 1 || maxCandidates > MAXIMUM_SHOPPING_CANDIDATES) {
+    throw new Error(
+      `SHOPPING_MAX_CANDIDATES must be between 1 and ${String(MAXIMUM_SHOPPING_CANDIDATES)}`,
+    );
+  }
+
+  const adapterVersion = (
+    environment.SHOPPING_ADAPTER_VERSION ?? profile.defaultAdapterVersion
+  ).trim();
+  if (adapterVersion.length === 0 || adapterVersion.length > 100) {
+    throw new Error("SHOPPING_ADAPTER_VERSION must contain between 1 and 100 characters");
+  }
+
+  return {
+    adapterVersion,
+    bypassProxy,
+    headless,
+    maxCandidates,
+    profileDir,
+    site,
+    timeoutMs,
+    url: parsedUrl.toString(),
   };
 }
 

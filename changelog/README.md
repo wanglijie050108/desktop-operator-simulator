@@ -14,6 +14,7 @@
 
 当前记录：
 
+- `2026-12-04-shopping-site-playwright-adapter.md`：落地 M3 确定性购物站点 Playwright 适配层（首期接入免登录低风控站点苏宁易购 `suning`）、`SHOPPING_*` 配置注入、离线夹具与跨进程视觉微信购物闭环；通过全仓库 `npm run check`（492 Node + 349 Python）、管理台 Playwright 12/12、离线夹具 20/20、跨进程视觉购物闭环集成及苏宁真站 20/20 查询验证（P95 4,257 ms，100 条候选结构 100/100 合法）。
 - `2026-12-04-wechat-visual-closed-loop.md`：打通微信视觉收发完整闭环——新增 `OpenAiAiQuestionAdapter`（`AI_QUESTION_PROVIDER=llm`）、`ENABLE_DESKTOP_CHAT_REPLY`、微信纯文本去 Markdown 格式化、滚动增量防重放、视觉标题核验+坐标回复（`AGENT_WECHAT_SEND_MODE=visual|auto`）与 Win32 `SetForegroundWindow`/`AttachThreadInput` 前台激活回退；通过全仓库校验、跨进程闭环集成、真实微信 2/2 视觉收发（`reply_mode=visual`）与实时 `#助手 问AI` 闭环联调。
 - `2026-12-04-wechat-visual-receive-live-20-of-20.md`：微信视觉接收实机适配与正式 **20/20** 验收通过——实现无固定比例的窗口分隔线自动检测（`detect_chat_layout`）、最小化/空矩形截图保护与 Win32 回退、Token Plan `hy4-flash` 超时/提示词加固，并在真实微信 4.x 单聊窗口取得预检 `auto_dividers`、2/2 试跑及 **20/20（100%）** 实机验收证据（`reply_mode=none`）。
 - `2026-12-04-token-plan-api-integration.md`：核对腾讯云 Token Plan（`/plan/v3` + `hy4-flash`）、更新用户级 `NO_PROXY`、为 Control Server 增加 `.env` 自动加载与 `.env.example` 并完成真实 API 实时冒烟。

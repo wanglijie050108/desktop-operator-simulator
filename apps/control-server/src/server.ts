@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { createAiPageAdapter } from "./adapters/ai-page-adapter-factory.js";
 import type { AiQuestionAdapter } from "./adapters/ai-question-adapter.js";
 import { OpenAiAiQuestionAdapter } from "./adapters/openai-ai-question-adapter.js";
+import type { ProductSearchAdapter } from "./adapters/product-search-adapter.js";
+import { createShoppingProductAdapter } from "./adapters/shopping-adapter-factory.js";
 import {
   OpenAiVisionChatExtractor,
   type VisionChatExtractor,
@@ -26,10 +28,13 @@ try {
       : config.aiPage !== undefined
         ? createAiPageAdapter(config.aiPage)
         : undefined;
+  const productSearchAdapter: ProductSearchAdapter | undefined =
+    config.shopping === undefined ? undefined : createShoppingProductAdapter(config.shopping);
   const visionExtractor: VisionChatExtractor | undefined =
     config.vision === undefined ? undefined : new OpenAiVisionChatExtractor(config.vision);
   const app = await buildApp({
     ...(aiAdapter === undefined ? {} : { aiAdapter }),
+    ...(productSearchAdapter === undefined ? {} : { productSearchAdapter }),
     ...(visionExtractor === undefined ? {} : { visionExtractor }),
     allowedShoppingDomains: config.allowedShoppingDomains,
     artifactCleanupIntervalMs: config.artifactCleanupIntervalMs,
@@ -51,6 +56,7 @@ try {
       await app.close();
     } finally {
       await aiAdapter?.close?.();
+      await productSearchAdapter?.close?.();
     }
   }
 

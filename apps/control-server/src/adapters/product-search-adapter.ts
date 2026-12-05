@@ -26,6 +26,7 @@ export interface ProductExtractionResult {
 }
 
 export interface ProductSearchAdapter {
+  close?(): Promise<void>;
   extract(request: ProductSearchAdapterRequest): Promise<ProductExtractionResult>;
   open(request: ProductSearchAdapterRequest): Promise<void>;
   search(request: ProductSearchAdapterRequest): Promise<void>;

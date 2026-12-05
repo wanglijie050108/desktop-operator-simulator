@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
 import signal
+import sys
 from datetime import UTC, datetime
 from functools import partial
 
@@ -59,6 +61,7 @@ def _create_wechat_pump(options: AgentOptions, read_event: asyncio.Event) -> Age
             ),
             incremental_only=True,
             skip_initial_messages=True,
+            log=lambda message: write_log("information", message),
         )
     else:
         source = WeChatUiAMessageSource(backend, process_name=options.wechat_process_name)
@@ -70,7 +73,23 @@ def _create_wechat_pump(options: AgentOptions, read_event: asyncio.Event) -> Age
     )
 
 
+def _disable_windows_quick_edit() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return
+        handle = windll.kernel32.GetStdHandle(-10)
+        mode = ctypes.c_uint32()
+        if windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            windll.kernel32.SetConsoleMode(handle, mode.value & ~0x0040)
+    except Exception:
+        pass
+
+
 async def run() -> None:
+    _disable_windows_quick_edit()
     options = AgentOptions.from_environment()
     identity_hasher = IdentityHasher(options.identity_key) if options.identity_key else None
     conversation_identifier = (
@@ -113,12 +132,39 @@ async def run() -> None:
     )
     stop_event = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for shutdown_signal in (signal.SIGINT, signal.SIGTERM):
+    sigint_count = 0
+
+    def _request_stop() -> None:
+        if not stop_event.is_set():
+            write_log("information", "Stopping Python Desktop Agent...")
+            stop_event.set()
+
+    def _handle_signal(_signum: int, _frame: object) -> None:
+        nonlocal sigint_count
+        sigint_count += 1
+        if sigint_count >= 2:
+            raise KeyboardInterrupt
         try:
-            loop.add_signal_handler(shutdown_signal, stop_event.set)
-        except NotImplementedError:
+            loop.call_soon_threadsafe(_request_stop)
+        except RuntimeError:
             pass
 
+    for shutdown_signal in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(shutdown_signal, _request_stop)
+        except NotImplementedError:
+            try:
+                signal.signal(shutdown_signal, _handle_signal)
+            except (OSError, ValueError):
+                pass
+
+    write_log(
+        "information",
+        (
+            f"Python Desktop Agent starting (ingress={options.wechat_ingress_mode}, "
+            f"send={options.wechat_send_mode})."
+        ),
+    )
     if not options.windows_automation_enabled:
         write_log(
             "warning",

@@ -17,7 +17,8 @@ const BUDGET_PATTERNS = [
   /(\d+(?:\.\d{1,2})?)\s*元?\s*(?:以内|以下|封顶|上限)/iu,
   /(?:预算|最高价?|不超过|不高于)\s*(?:为|是|[:：])?\s*(\d+(?:\.\d{1,2})?)\s*元?/iu,
 ] as const;
-const COUNT_PATTERN = /(?:选|比较|推荐)\s*([1-3一二三])\s*款/iu;
+const COUNT_PATTERN =
+  /(?:选|比较|推荐|给我|找|来)\s*([1-3一二三])\s*(?:款|个)(?:推荐(?:的)?结果)?/iu;
 const PREFERENCE_PATTERN = /(?:优先|偏好)\s*(.+)$/iu;
 
 function parseCount(value: string): number | undefined {
@@ -50,7 +51,7 @@ export function parseProductSearchCommand(
   }
 
   const prefixedCommand = normalized.slice(commandPrefix.length).trim();
-  const searchMatch = /^(?:搜索|查找)\s*(.*)$/iu.exec(prefixedCommand);
+  const searchMatch = /^(?:搜索|查找)(?:一下)?\s*(.*)$/iu.exec(prefixedCommand);
   if (searchMatch === null) {
     return { accepted: false, code: "COMMAND_UNSUPPORTED" };
   }

@@ -207,7 +207,9 @@ class WeChatMessagePump:
             except asyncio.CancelledError:
                 raise
             except Exception as error:
-                self._log(f"WeChat message polling failed: {type(error).__name__}")
+                code = getattr(error, "code", None)
+                suffix = f" ({code})" if isinstance(code, str) and code else ""
+                self._log(f"WeChat message polling failed: {type(error).__name__}{suffix}")
             else:
                 for visible_message in messages:
                     if stop_event.is_set():

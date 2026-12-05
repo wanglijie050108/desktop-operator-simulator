@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from .wechat_ingress import (
     MAXIMUM_LABEL_LENGTH,
@@ -214,7 +215,12 @@ def _same_sign_contrast(
 
 
 def _is_uniform_divider_or_step(
-    vals: Sequence[int], side_a: Sequence[int], side_b: Sequence[int]
+    vals: Sequence[int],
+    side_a: Sequence[int],
+    side_b: Sequence[int],
+    *,
+    min_fraction: float = 0.72,
+    step_min_fraction: float = 0.75,
 ) -> bool:
     """Return True if samples form a 1-2px divider line or two-panel background step."""
 
@@ -226,8 +232,8 @@ def _is_uniform_divider_or_step(
     if span <= 6:
         diffs_a = [v - a for v, a in zip(vals, side_a, strict=True)]
         diffs_b = [v - b for v, b in zip(vals, side_b, strict=True)]
-        ok_a, med_a = _same_sign_contrast(diffs_a, min_abs=3, min_fraction=0.72)
-        ok_b, med_b = _same_sign_contrast(diffs_b, min_abs=3, min_fraction=0.72)
+        ok_a, med_a = _same_sign_contrast(diffs_a, min_abs=3, min_fraction=min_fraction)
+        ok_b, med_b = _same_sign_contrast(diffs_b, min_abs=3, min_fraction=min_fraction)
         if ok_a and ok_b and max(med_a, med_b) >= 4:
             return True
 
@@ -235,7 +241,7 @@ def _is_uniform_divider_or_step(
     span_b = _middle_span(side_b)
     if span_a <= 10 or span_b <= 10:
         diffs_ab = [a - b for a, b in zip(side_a, side_b, strict=True)]
-        ok_ab, _ = _same_sign_contrast(diffs_ab, min_abs=4, min_fraction=0.75)
+        ok_ab, _ = _same_sign_contrast(diffs_ab, min_abs=4, min_fraction=step_min_fraction)
         if ok_ab:
             return True
 
@@ -328,7 +334,14 @@ class PillowImageProcessor:
             vals = [raw[row_off + x] for x in sample_xs]
             side_a = [raw[above_off + x] for x in sample_xs]
             side_b = [raw[below_off + x] for x in sample_xs]
-            return _is_uniform_divider_or_step(vals, side_a, side_b)
+            # Horizontal header/composer dividers span >=90% of the chat pane, unlike wide bubbles.
+            return _is_uniform_divider_or_step(
+                vals,
+                side_a,
+                side_b,
+                min_fraction=0.90,
+                step_min_fraction=0.90,
+            )
 
         # Top header bar divider.
         top_scan_start = max(h_offset, int(0.03 * h))
@@ -349,7 +362,7 @@ class PillowImageProcessor:
         bot_candidates = [y for y in range(bot_scan_start, bot_scan_end + 1) if _row_matches(y)]
         bot_clusters = _group_contiguous(bot_candidates)
         if bot_clusters:
-            c_start, _ = bot_clusters[0]
+            c_start, _ = bot_clusters[-1]
             chat_bottom_px = max(chat_top_px + 32, c_start - 1)
             detected_bottom = True
         else:
@@ -702,6 +715,8 @@ class WeChatVisualMessageSource:
         clock: Callable[[], datetime] | None = None,
         incremental_only: bool = False,
         skip_initial_messages: bool = False,
+        session_id: str | None = None,
+        log: Callable[[str], None] | None = None,
     ) -> None:
         self._backend = backend
         self._extractor = extractor
@@ -720,6 +735,10 @@ class WeChatVisualMessageSource:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._incremental_only = incremental_only
         self._skip_initial_messages = skip_initial_messages
+        if session_id is not None and not session_id.strip():
+            raise ValueError("Visual source session_id must not be empty")
+        self._session_id = session_id.strip() if session_id is not None else uuid4().hex[:12]
+        self._log: Callable[[str], None] = log or (lambda _message: None)
         self._last_signature: bytes | None = None
         self._last_region: NormalizedRegion | None = None
         self._previous_peer_keys: list[str] = []
@@ -821,6 +840,12 @@ class WeChatVisualMessageSource:
             if not self._initialized_baseline:
                 self._initialized_baseline = True
                 self._previous_peer_keys = curr_keys
+                layout_mode = self.last_layout.detection_mode if self.last_layout else "override"
+                self._log(
+                    f"WeChat visual baseline ready (skipped {len(curr_keys)} existing message(s), "
+                    f"layout={layout_mode}, bottom={active_message_region.bottom:.3f}); "
+                    "waiting for new messages."
+                )
                 if self._skip_initial_messages:
                     return ()
                 selected_peers = filtered_peers
@@ -836,7 +861,7 @@ class WeChatVisualMessageSource:
             source_id: str | None = None
             if self._incremental_only:
                 self._emitted_sequence += 1
-                source_id = f"visual-seq-{self._emitted_sequence}"
+                source_id = f"visual-{self._session_id}-seq-{self._emitted_sequence}"
             messages.append(
                 VisibleChatMessage(
                     conversation_label=conversation_label,
@@ -847,4 +872,6 @@ class WeChatVisualMessageSource:
                     source_message_id=source_id,
                 )
             )
+        if messages and self._incremental_only:
+            self._log(f"WeChat visual detected {len(messages)} new peer message(s).")
         return tuple(messages)
